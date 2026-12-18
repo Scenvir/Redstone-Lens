@@ -1,0 +1,158 @@
+import { unzipSync } from 'fflate'
+import { simple, type Part, type Props } from './litematic'
+
+type Files = Record<string, Uint8Array>
+export interface Shape {
+  model: any
+  x: number
+  y: number
+}
+export type UV = [number, number, number, number]
+const root = 'assets/minecraft/'
+const decoder = new TextDecoder()
+const match = (s: Props, c: any): boolean =>
+  Object.entries<any>(c).every(([k, v]) =>
+    k === 'OR'
+      ? v.some((test: any) => match(s, test))
+      : k === 'AND'
+        ? v.every((test: any) => match(s, test))
+        : String(v).split('|').includes(s[k]),
+  )
+const clean = (t: string) => simple(t).replace(/^block\//, '')
+export class Pack {
+  files: Files
+  title: string
+  cache = new Map<string, any>()
+  models = new Map<string, any>()
+  shapes = new Map<string, Shape[]>()
+  images = new Map<string, UV>()
+  icons = new Map<string, string>()
+  atlas = document.createElement('canvas')
+  lang: Record<string, string> = {}
+  constructor(title: string, raw: Uint8Array) {
+    this.title = title
+    let size = 0,
+      count = 0
+    if (raw.length > 160 * 1024 * 1024) throw Error('资源文件过大')
+    this.files = unzipSync(raw, {
+      filter: (f) => {
+        if (
+          !/^assets\/minecraft\/(blockstates\/.*\.json|models\/block\/.*\.json|textures\/(block|item)\/.*\.png|lang\/zh_cn\.json)$/.test(
+            f.name,
+          )
+        )
+          return false
+        size += f.originalSize
+        if (f.originalSize > 4194304 || size > 110 * 1024 * 1024 || ++count > 30000)
+          throw Error('材质或模型数据超过安全上限')
+        return true
+      },
+    })
+    if (!this.files[root + 'blockstates/stone.json'])
+      throw Error('未找到原版模型，请选择 Java 版客户端 JAR 或完整资源包')
+    this.lang = this.json('lang/zh_cn') || {}
+    this.atlas.width = this.atlas.height = 2048
+  }
+  json(name: string) {
+    if (this.cache.has(name)) return this.cache.get(name)
+    const bytes = this.files[root + name + '.json']
+    const data = bytes ? JSON.parse(decoder.decode(bytes)) : null
+    this.cache.set(name, data)
+    return data
+  }
+  model(name: string, depth = 0): any {
+    if (depth > 16) return null
+    if (this.models.has(name)) return this.models.get(name)
+    const json = this.json('models/' + name)
+    if (!json) return null
+    const parent = json.parent ? this.model(simple(json.parent), depth + 1) : null
+    const result = {
+      elements: json.elements ?? parent?.elements ?? [],
+      textures: { ...parent?.textures, ...json.textures },
+    }
+    this.models.set(name, result)
+    return result
+  }
+  shape(p: Part) {
+    const id = simple(p.id)
+    const key = id + JSON.stringify(p.state)
+    const cached = this.shapes.get(key)
+    if (cached) return cached
+    const def = this.json('blockstates/' + id)
+    const result: Shape[] = []
+    const use = (v: any) => {
+      const choice = Array.isArray(v) ? v[0] : v
+      if (!choice?.model) return
+      const model = this.model(simple(choice.model))
+      if (model?.elements?.length) result.push({ model, x: choice.x ?? 0, y: choice.y ?? 0 })
+    }
+    if (def?.variants)
+      for (const [when, v] of Object.entries(def.variants)) {
+        if (!when || match(p.state, Object.fromEntries(when.split(',').map((s) => s.split('='))))) {
+          use(v)
+          break
+        }
+      }
+    for (const c of def?.multipart ?? []) if (!c.when || match(p.state, c.when)) use(c.apply)
+    this.shapes.set(key, result)
+    return result
+  }
+  texture(model: any, ref: string) {
+    for (let i = 0; i < 12 && typeof ref === 'string' && ref.startsWith('#'); i++) {
+      const entry = model.textures[ref.slice(1)]
+      ref = entry?.sprite ?? entry
+    }
+    return typeof ref === 'string' ? clean(ref) : ''
+  }
+  icon(id: string) {
+    const key = simple(id)
+    if (this.icons.has(key)) return this.icons.get(key)
+    for (const path of [
+      'item/' + key,
+      'block/' + key,
+      'block/' + key + '_side',
+      'block/' + key + '_top',
+    ]) {
+      const png = this.files[root + 'textures/' + path + '.png']
+      if (png && png.length < 150000) {
+        const url = URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' }))
+        this.icons.set(key, url)
+        return url
+      }
+    }
+  }
+  dispose() {
+    for (const url of this.icons.values()) URL.revokeObjectURL(url)
+  }
+  async prepare(parts: Part[]) {
+    const paths = new Set<string>()
+    const seen = new Set<string>()
+    for (const p of parts) {
+      const key = p.id + JSON.stringify(p.state)
+      if (p.kind === 'entity' || seen.has(key)) continue
+      seen.add(key)
+      for (const { model } of this.shape(p))
+        for (const e of model.elements)
+          for (const face of Object.values<any>(e.faces ?? {}))
+            paths.add(this.texture(model, face.texture))
+    }
+    const ctx = this.atlas.getContext('2d')!
+    ctx.imageSmoothingEnabled = false
+    for (const path of paths) {
+      if (this.images.has(path) || this.images.size >= 3600) continue
+      const data = this.files[root + 'textures/block/' + path + '.png']
+      if (!data || data.length < 24) continue
+      const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
+      if (v.getUint32(16) * v.getUint32(20) > 4194304) continue
+      try {
+        const img = await createImageBitmap(new Blob([new Uint8Array(data)], { type: 'image/png' }))
+        const index = this.images.size,
+          x = (index % 60) * 34 + 1,
+          y = Math.floor(index / 60) * 34 + 1
+        ctx.drawImage(img, 0, 0, img.width, Math.min(img.width, img.height), x, y, 32, 32)
+        img.close()
+        this.images.set(path, [x, y, 32, 32])
+      } catch {}
+    }
+  }
+}

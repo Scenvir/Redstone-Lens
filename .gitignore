@@ -1,0 +1,13 @@
+node_modules/
+dist/
+test-output/
+*.jar
+*.litematic
+*.zip
+.env*
+*.log
+*.local
+*.png
+!docs/preview.png
+*.webm
+.DS_Store
