@@ -1,5 +1,5 @@
 import { unzipSync } from 'fflate'
-import { simple, type Part, type Props } from './litematic'
+import { simple, type Part, type Props } from './litematic.ts'
 
 export type Files = Record<string, Uint8Array>
 export interface Shape {
@@ -10,6 +10,24 @@ export interface Shape {
 export type UV = [number, number, number, number]
 const root = 'assets/minecraft/'
 const decoder = new TextDecoder()
+// Validate the same PNG header before decoding both scene textures and sidebar icons.
+export function validPng(data: Uint8Array, pixels: number) {
+  if (data.length < 33) return false
+  const header = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const w = header.getUint32(16),
+    h = header.getUint32(20)
+  return (
+    header.getUint32(0) === 0x89504e47 &&
+    header.getUint32(4) === 0x0d0a1a0a &&
+    header.getUint32(8) === 13 &&
+    header.getUint32(12) === 0x49484452 &&
+    w > 0 &&
+    h > 0 &&
+    w <= 16384 &&
+    h <= 16384 &&
+    w * h <= pixels
+  )
+}
 const match = (s: Props, c: any): boolean =>
   Object.entries<any>(c).every(([k, v]) =>
     k === 'OR'
@@ -39,6 +57,7 @@ export class Pack {
       if (raw.length > 160 * 1024 * 1024) throw Error('资源文件过大')
       this.files = unzipSync(raw, {
         filter: (f) => {
+          if (f.name.includes('..') || f.name.includes('\\') || f.name.includes('\0')) return false
           if (
             f.name !== 'version.json' &&
             !/^assets\/minecraft\/(blockstates\/.*\.json|models\/block\/.*\.json|textures\/(block|item|entity\/armorstand|entity\/minecart|entity\/boat|entity\/chest_boat)\/.*\.png|lang\/zh_cn\.json)$/.test(
@@ -61,7 +80,11 @@ export class Pack {
       this.version = Number(JSON.parse(decoder.decode(this.files['version.json'])).world_version) || 0
     if (!this.files[root + 'blockstates/stone.json'])
       throw Error('未找到原版模型，请选择 Java 版客户端 JAR 或完整资源包')
-    this.lang = this.json('lang/zh_cn') || {}
+    const lang = this.json('lang/zh_cn')
+    if (lang)
+      this.lang = Object.fromEntries(
+        Object.entries(lang).filter(([, v]) => typeof v === 'string'),
+      ) as Record<string, string>
     this.atlas.width = this.atlas.height = 2048
   }
   json(name: string) {
@@ -125,7 +148,7 @@ export class Pack {
       'block/' + key + '_top',
     ]) {
       const png = this.files[root + 'textures/' + path + '.png']
-      if (png && png.length < 150000) {
+      if (png && png.length < 150000 && validPng(png, 1048576)) {
         const url = URL.createObjectURL(new Blob([new Uint8Array(png)], { type: 'image/png' }))
         this.icons.set(key, url)
         return url
@@ -154,9 +177,7 @@ export class Pack {
         : ['item/' + id, 'block/' + id, 'block/' + id + '_side', 'block/' + id + '_top']
       for (const path of paths) {
         const data = this.files[root + 'textures/' + path + '.png']
-        if (!data || data.length < 24) continue
-        const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
-        if (dv.getUint32(16) * dv.getUint32(20) > 1048576) continue
+        if (!data || !validPng(data, 1048576)) continue
         try {
           const icon = await createImageBitmap(new Blob([new Uint8Array(data)], { type: 'image/png' }), {
             resizeWidth: 64,
@@ -191,9 +212,7 @@ export class Pack {
             (path.startsWith('@') ? 'entity/' + path.slice(1) : 'block/' + path) +
             '.png'
         ]
-      if (!data || data.length < 24) continue
-      const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
-      if (v.getUint32(16) * v.getUint32(20) > 4194304) continue
+      if (!data || !validPng(data, 4194304)) continue
       try {
         const img = await createImageBitmap(new Blob([new Uint8Array(data)], { type: 'image/png' }))
         const index = this.images.size,

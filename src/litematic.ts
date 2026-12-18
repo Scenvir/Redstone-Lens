@@ -70,7 +70,28 @@ export function parseNBT(bytes: Uint8Array) {
   function str() {
     const n = view.getUint16(take(2)),
       start = take(n)
-    return decoder.decode(bytes.subarray(start, p))
+    // Java writeUTF encodes NUL and UTF-16 surrogate pairs differently from UTF-8.
+    let offset = start,
+      out = ''
+    for (let i = start; i + 1 < p; i++) {
+      if (bytes[i] === 0xc0 && bytes[i + 1] === 0x80) {
+        out += decoder.decode(bytes.subarray(offset, i)) + '\0'
+        offset = i + 2
+        i++
+      } else if (
+        bytes[i] === 0xed &&
+        i + 2 < p &&
+        (bytes[i + 1] & 0xe0) === 0xa0 &&
+        (bytes[i + 2] & 0xc0) === 0x80
+      ) {
+        out +=
+          decoder.decode(bytes.subarray(offset, i)) +
+          String.fromCharCode(0xd000 | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63))
+        offset = i + 3
+        i += 2
+      }
+    }
+    return out + decoder.decode(bytes.subarray(offset, p))
   }
   function read(t: number, depth: number): any {
     if (depth > 64 || --budget < 0) invalid('NBT 嵌套或节点过多')
@@ -138,6 +159,10 @@ export function indexAt(data: DataView, bits: number, i: number) {
 }
 const vec = (v: any): Vec => [v.x, v.y, v.z]
 export const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+export function csvId(id: string) {
+  const value = /^[\s\x00-\x1f]*[=+@-]/.test(id) ? "'" + id : id
+  return '"' + value.replaceAll('"', '""') + '"'
+}
 export function inventory(nbt: any): Item[] {
   const arr = nbt?.Items ?? nbt?.items ?? []
   if (!Array.isArray(arr)) return []
@@ -175,6 +200,16 @@ export function fromTree(d: any, name: string): Scene {
     if (volume > 16000000) invalid('选区合计超过 1600 万格，请分区导出')
     if (!Array.isArray(pal) || !pal.length || pal.length > 65536 || !(data instanceof DataView))
       invalid('调色板或方块数据异常')
+    for (const entry of pal) {
+      if (
+        typeof entry?.Name !== 'string' ||
+        entry.Name.length > 1024 ||
+        (entry.Properties != null &&
+          (typeof entry.Properties !== 'object' ||
+            Object.values(entry.Properties).some((v) => typeof v !== 'string')))
+      )
+        invalid('方块名称或状态异常')
+    }
     const bits = Math.max(2, Math.ceil(Math.log2(pal.length)))
     if (data.byteLength < Math.ceil((X * Y * Z * bits) / 64) * 8) invalid('方块数据截断')
     const tiles = new Map<string, any>()
@@ -202,6 +237,7 @@ export function fromTree(d: any, name: string): Scene {
     }
     for (const e of r.Entities ?? []) {
       if (!Array.isArray(e.Pos) || e.Pos.length !== 3 || !e.Pos.every(Number.isFinite)) continue
+      if (e.Item?.id != null && typeof e.Item.id !== 'string') invalid('实体物品名称异常')
       parts.push({
         pos: add(pos, e.Pos),
         id: typeof e.id === 'string' ? e.id : 'unknown',
@@ -219,7 +255,7 @@ export function fromTree(d: any, name: string): Scene {
     parts,
     name,
     lights,
-    author: String(d.Metadata?.Author ?? ''),
+    author: typeof d.Metadata?.Author === 'string' ? d.Metadata.Author : '',
     version: Number(d.MinecraftDataVersion ?? 0),
     regions: regionEntries.length,
     min,

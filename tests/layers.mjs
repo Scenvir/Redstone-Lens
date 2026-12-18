@@ -135,8 +135,82 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await shot('small')
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Isolate the demo drop and give it a narrow, transparent test texture.
+  await page.setViewportSize({ width: 1366, height: 840 })
+  for (const [axis, n] of [
+    ['X', 5],
+    ['Y', 2],
+    ['Z', 5],
+  ]) {
+    await click(axis)
+    await set('下限', n)
+    await set('上限', n)
+  }
+  await click('正视')
+  await click('实体')
+  await page.locator('article .row').last().click()
+  await page.keyboard.press('Escape')
+  const pixels = () =>
+    canvas.evaluate((source) => {
+      const c = document.createElement('canvas')
+      c.width = source.width
+      c.height = source.height
+      const ctx = c.getContext('2d')
+      ctx.drawImage(source, 0, 0)
+      const data = ctx.getImageData(0, 0, c.width, c.height).data
+      let ink = 0,
+        other = 0,
+        sx = 0,
+        sy = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 128) continue
+        if (data[i] > 200 && data[i + 1] < 20 && data[i + 2] > 200) {
+          ink++
+          sx += (i / 4) % c.width
+          sy += Math.floor(i / 4 / c.width)
+        } else other++
+      }
+      const r = source.getBoundingClientRect()
+      return { ink, other, x: r.x + sx / (ink || 1), y: r.y + sy / (ink || 1) }
+    })
+  assert((await pixels()).other > 0, 'missing texture should keep the fallback')
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 16
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#ff00ff'
+    ctx.fillRect(6, 1, 4, 14)
+    return c.toDataURL().split(',')[1]
+  })
+  await input(1, {
+    name: 'drop.jar',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(
+      zipSync({
+        'assets/minecraft/blockstates/stone.json': strToU8('{}'),
+        'assets/minecraft/textures/item/diamond.png': Buffer.from(png, 'base64'),
+      }),
+    ),
+  })
+  const { ink, other, x, y } = await pixels()
+  assert(ink > 0 && other === 0, 'textured drop must have no cube behind it')
+  await page.mouse.click(x + 16, y)
+  assert.equal(await page.locator('article code').count(), 0, 'transparent border should not select')
+  await page.mouse.click(x, y)
+  assert.equal(await page.locator('article code').first().innerText(), 'minecraft:item')
+  await page.keyboard.press('Escape')
+  await page.mouse.wheel(0, -1500)
+  await page.waitForTimeout(180)
+  assert((await pixels()).ink > ink * 2, 'item should scale with the world')
+  await page.mouse.wheel(0, 5000)
+  await page.waitForTimeout(180)
+  const small = await pixels()
+  assert(small.ink > 0 && small.ink < ink, 'a distant item must survive label culling')
+  await page.locator('.tools [title="显示实体"]').click()
+  const hidden = await pixels()
+  assert.equal(hidden.ink + hidden.other, 0)
   assert.deepEqual(errors, [])
-  console.log('PASS: mouse, slices, filters, route, entities, cache and overlays')
+  console.log('PASS: mouse, slices, filters, route, entities, cache, overlays and dropped items')
 } finally {
   await browser.close()
 }

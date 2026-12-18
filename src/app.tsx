@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { demo } from './demo'
 import { Stage, download } from './stage'
 import { Pack } from './assets'
-import { decode, simple, diff, signLines, type Scene, type Part } from './litematic'
+import { csvId, decode, simple, diff, signLines, type Scene, type Part } from './litematic'
 import { names, isStorage, color, xyzText } from './models'
 import { network, known } from './inspection'
 import { Slices, Tools, Store, Details } from './panels'
@@ -111,10 +111,7 @@ function exportList(s: Scene, list: [string, number][], storage: [string, number
     ['方块', list],
     ['库存', storage],
   ] as const)
-    for (const [id, n] of items)
-      rows.push(
-        [category, '"' + id.replaceAll('"', '""').replace(/^([=+@-])/, "'$1") + '"', n].join(','),
-      )
+    for (const [id, n] of items) rows.push([category, csvId(id), n].join(','))
   download(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv' }), s.name + '.csv')
 }
 function App() {
@@ -277,6 +274,8 @@ function App() {
       last.current = display
       s.mark(sel && included(sel, f) ? sel : undefined)
     } catch (e) {
+      s.resetScene()
+      setFallback(0)
       setError(String(e))
     }
   }, [display, f, pack])
@@ -835,7 +834,7 @@ function App() {
           仅在本机处理
         </span>
         <span>拖入 .litematic 打开投影</span>
-        <span>v0.2.0</span>
+        <span>v0.2.1</span>
       </footer>
       {manager && (
         <div className="shade" onClick={() => manage(false)}>

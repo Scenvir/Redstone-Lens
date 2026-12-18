@@ -10,6 +10,7 @@ import {
   fromTree,
   signLines,
   inflate,
+  csvId,
 } from '../src/litematic.ts'
 
 function packed(ids, bits) {
@@ -86,4 +87,25 @@ test('bounded handling of malformed data and invisible lights', () => {
 })
 test('gzip compressed big endian NBT', () => {
   assert.equal(parseNBT(inflate(gzipSync(Buffer.from([10, 0, 0, 3, 0, 1, 120, 0, 0, 1, 2, 0])))).x, 258)
+})
+
+test('Java modified UTF-8 and standard UTF-8 both preserve supplementary characters', () => {
+  const text = (bytes) => parseNBT(Uint8Array.of(10, 0, 0, 8, 0, 1, 120, 0, bytes.length, ...bytes, 0)).x
+  assert.equal(text([65, 0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80, 66]), 'A\0😀B')
+  assert.equal(text(new TextEncoder().encode('仓库😀')), '仓库😀')
+})
+
+test('spreadsheet export quotes IDs and guards formula prefixes after whitespace', () => {
+  assert.equal(csvId('minecraft:stone'), '"minecraft:stone"')
+  assert.equal(csvId('a,"b"'), '"a,""b"""')
+  for (const id of ['=1', '  +1', '\t@a', '\r\n-2']) assert(csvId(id).startsWith('"\''))
+})
+
+test('reject malformed state and entity item types before rendering', () => {
+  const r = region()
+  r.BlockStatePalette[1].Properties.facing = {}
+  assert.throws(() => fromTree({ Regions: { r } }, 'test'), /状态/)
+  const other = region()
+  other.Entities[0].Item = { id: {} }
+  assert.throws(() => fromTree({ Regions: { other } }, 'test'), /物品/)
 })

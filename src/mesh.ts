@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { boxes, isStorage } from './models'
-import { simple, type Part, type Vec } from './litematic'
+import { boxes, isStorage } from './models.ts'
+import { simple, type Part, type Vec } from './litematic.ts'
 import type { Pack, UV } from './assets'
 
 const rad = Math.PI / 180
@@ -92,30 +92,53 @@ export function clear(group: T.Object3D) {
   maps.forEach((tex) => tex.dispose())
   group.clear()
 }
-class Batch {
-  vertices: number[] = []
-  colors: number[] = []
-  indices: number[] = []
-  uv: number[] = []
+// Four vertices per face. Keep 0xffff free for WebGL2 primitive restart.
+const chunkFaces = 16383
+const quadIndices = new Uint16Array(chunkFaces * 6)
+for (let i = 0; i < chunkFaces; i++)
+  for (let j = 0; j < 6; j++) quadIndices[i * 6 + j] = i * 4 + faces[j]
+
+class Chunk {
+  vertices: Float32Array
+  colors: Uint16Array
+  uv?: Float32Array
   parts: Part[] = []
-  face(p: Part, verts: T.Vector3[], c: T.Color, uv: UV, rotation: number) {
-    const start = this.vertices.length / 3
+  readonly capacity: number
+  constructor(capacity: number, textured: boolean) {
+    this.capacity = capacity
+    this.vertices = new Float32Array(capacity * 12)
+    this.colors = new Uint16Array(capacity * 12)
+    if (textured) this.uv = new Float32Array(capacity * 8)
+  }
+  face(p: Part, verts: T.Vector3[], order: number[], c: T.Color, uv: UV, rotation: number) {
+    const start = this.parts.length * 4
+    const r = Math.min(65535, Math.round(c.r * 65535)),
+      g = Math.min(65535, Math.round(c.g * 65535)),
+      b = Math.min(65535, Math.round(c.b * 65535))
     for (let j = 0; j < 4; j++) {
-      const t = (j + 4 - rotation) % 4
-      this.vertices.push(verts[j].x, verts[j].y, verts[j].z)
-      this.colors.push(c.r, c.g, c.b)
-      this.uv.push(uv[t === 1 || t === 2 ? 2 : 0], uv[t >= 2 ? 3 : 1])
+      const v = verts[order[j]],
+        i = (start + j) * 3
+      this.vertices[i] = v.x
+      this.vertices[i + 1] = v.y
+      this.vertices[i + 2] = v.z
+      this.colors[i] = r
+      this.colors[i + 1] = g
+      this.colors[i + 2] = b
+      if (this.uv) {
+        const t = (j + 4 - rotation) % 4
+        this.uv[(start + j) * 2] = uv[t === 1 || t === 2 ? 2 : 0]
+        this.uv[(start + j) * 2 + 1] = uv[t >= 2 ? 3 : 1]
+      }
     }
-    for (const n of faces) this.indices.push(start + n)
     this.parts.push(p)
   }
   finish(scene: T.Group, map: T.Texture | null, opacity: number, ghost: boolean) {
-    if (!this.parts.length) return
+    const n = this.parts.length
     const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(this.vertices, 3))
-    g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
-    g.setIndex(this.indices)
+    g.setAttribute('position', new T.BufferAttribute(this.vertices.subarray(0, n * 12), 3))
+    g.setAttribute('color', new T.BufferAttribute(this.colors.subarray(0, n * 12), 3, true))
+    if (this.uv) g.setAttribute('uv', new T.BufferAttribute(this.uv.subarray(0, n * 8), 2))
+    g.setIndex(new T.BufferAttribute(quadIndices.subarray(0, n * 6), 1))
     const m = new T.MeshBasicMaterial({
       map,
       vertexColors: true,
@@ -153,13 +176,20 @@ const solid = (k: string) =>
   /^(?:white_concrete|stone|smooth_quartz|quartz_block|obsidian|iron_block|stone_bricks|[a-z_]+_planks|[a-z_]+_wool|[a-z_]+_concrete|dirt|cobblestone|redstone_block|glass|.*_stained_glass)$/.test(
     k,
   )
-export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: Pack) {
-  const batches = Array.from({ length: 6 }, () => new Batch())
+export function assemble(
+  group: T.Group,
+  parts: Part[],
+  filter: Filters,
+  pack?: Pack,
+  texturedDrops?: ReadonlySet<Part>,
+) {
+  const batches = Array.from({ length: 6 }, (): Chunk[] => [])
   let count = 0
   const visible = parts.filter((p) => included(p, filter))
   const occupied = new Map<string, string>()
   for (const p of visible)
-    if (p.kind === 'block' && solid(simple(p.id))) occupied.set(p.pos.join(), simple(p.id))
+    if (!filter.inventory && p.kind === 'block' && solid(simple(p.id)))
+      occupied.set(p.pos.join(), simple(p.id))
   const identity = new T.Quaternion()
   const lamp = new T.Vector3(0.35, 0.9, -0.34).normalize()
   const vertex = Array.from({ length: 8 }, () => new T.Vector3())
@@ -172,7 +202,11 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
       entity = part.kind === 'entity',
       state = part.state
     const tint = filter.changes?.get(part) ?? (filter.path?.has(part) ? 0x39bbad : undefined)
-    const storage = isStorage(part) && (!filter.fillId || part.items.some((i) => i.id === filter.fillId))
+    const storage =
+      filter.inventory &&
+      isStorage(part) &&
+      (!filter.fillId || part.items.some((i) => i.id === filter.fillId))
+    const cullSolid = !entity && !tint && !filter.inventory && solid(k)
     const dim =
       !tint && !entity && (filter.xray || (filter.inventory && !storage) || Boolean(filter.path))
     const translucent = /glass|water|bubble_column|slime_block|honey_block|portal/.test(k)
@@ -213,13 +247,14 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
           face = element?.faces?.[label]
         if (element && !face) continue
         dir.fromArray(normals[side]).applyQuaternion(local).applyQuaternion(rotation)
-        if ((face?.cullface || (!element && solid(k))) && !entity && !tint && !filter.inventory) {
+        if ((face?.cullface || (!element && cullSolid)) && !entity && !tint && !filter.inventory) {
+          const [x, y, z] = part.pos
           const neighbor = occupied.get(
-            part.pos.map((q, i) => q + Math.round(dir.getComponent(i))).join(),
+            `${x + Math.round(dir.x)},${y + Math.round(dir.y)},${z + Math.round(dir.z)}`,
           )
           if (neighbor && (!neighbor.includes('glass') || neighbor === k)) continue
         }
-        if (++count > 390000) throw Error('可见几何过多，请缩小层范围或分区导出')
+        if (++count > 1050000) throw Error('可见几何过多，请缩小层范围或分区导出')
         const tile = entityTile ?? (face && pack?.images.get(pack.texture(model, face.texture)))
         const uv: UV = [0, 0, 1, 1]
         if (tile) {
@@ -248,13 +283,13 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
         }
         const light = 0.63 + 0.42 * dir.dot(lamp)
         shade.multiplyScalar(light * (tile ? 1.12 : 1))
-        batches[type + (tile ? 3 : 0)].face(
-          part,
-          corners[side].map((j) => vertex[j]),
-          shade,
-          uv,
-          Math.round((face?.rotation ?? 0) / 90),
-        )
+        const batch = batches[type + (tile ? 3 : 0)]
+        let chunk = batch[batch.length - 1]
+        if (!chunk || chunk.parts.length === chunk.capacity) {
+          chunk = new Chunk(batch.length ? chunkFaces : 1024, !!tile)
+          batch.push(chunk)
+        }
+        chunk.face(part, vertex, corners[side], shade, uv, Math.round((face?.rotation ?? 0) / 90))
       }
     }
     const shapes = !entity && pack ? pack.shape(part) : []
@@ -263,7 +298,7 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
         rotation.setFromEuler(new T.Euler(-x * rad, -y * rad, 0, 'YXZ'))
         for (const elem of model.elements) draw(elem.from, elem.to, 0xa9aeb9, elem, model)
       }
-    } else {
+    } else if (!texturedDrops?.has(part)) {
       if (!entity && pack) simplified++
       const angle = entity
         ? -Number(part.nbt.Rotation?.[0] ?? 0)
@@ -326,8 +361,7 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
     }
     if (entity && filter.boxes) group.add(new T.Box3Helper(bounds(part), 0xe555ac))
   }
-  const map =
-    pack && batches.slice(3).some((b) => b.parts.length) ? new T.CanvasTexture(pack.atlas) : null
+  const map = pack && batches.slice(3).some((b) => b.length) ? new T.CanvasTexture(pack.atlas) : null
   if (map) {
     map.colorSpace = T.SRGBColorSpace
     map.magFilter = T.NearestFilter
@@ -335,7 +369,9 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
     map.generateMipmaps = false
   }
   batches.forEach((b, i) =>
-    b.finish(group, i >= 3 ? map : null, [1, 0.36, filter.opacity][i % 3], i % 3 === 2),
+    b.forEach((chunk) =>
+      chunk.finish(group, i >= 3 ? map : null, [1, 0.36, filter.opacity][i % 3], i % 3 === 2),
+    ),
   )
   return simplified
 }

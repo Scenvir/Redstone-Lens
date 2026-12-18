@@ -149,6 +149,7 @@ function mapCanvas(c: HTMLCanvasElement) {
 export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, pack?: Pack) {
   const textures = new Map<string, T.CanvasTexture>()
   const sprites: T.Sprite[] = []
+  const texturedDrops = new Set<Part>()
   let marks = 0
   const sprite = (
     p: Part,
@@ -175,6 +176,7 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
     s.userData.storage = key.startsWith('[')
     g.add(s)
     sprites.push(s)
+    return s
   }
   const line = (start: T.Vector3, dir: T.Vector3, len: number, c: number) => {
     if (marks++ > 1200) return
@@ -209,19 +211,26 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
           0x35cec0,
         )
       const obj = e.Item?.id ?? (k === 'ender_pearl' || k === 'snowball' ? p.id : null)
-      if (obj)
-        sprite(
+      if (obj) {
+        const drop = k === 'item' && pack?.icons2d.has(simple(obj))
+        const icon = sprite(
           p,
           pos.clone().addScaledVector(up, k === 'item' ? 0.16 : 0),
           'entity:' + obj,
           () => {
-            const ctx = card(80, 80)
-            glyph(ctx, obj, 0, 0, 80, pack)
+            const ctx = card(64, 64)
+            glyph(ctx, obj, 0, 0, 64, pack)
             return ctx
           },
           k.includes('frame') ? 0.65 : 0.44,
-          true,
+          !drop || f.xray,
         )
+        // Only replace the model if the sprite actually made it under the label limit.
+        if (drop && icon) {
+          texturedDrops.add(p)
+          icon.userData.drop = true
+        }
+      }
       if (k === 'armor_stand')
         for (const [key, it] of Object.entries(equipment(e))) {
           const offset: Record<string, Vec> = {
@@ -298,5 +307,5 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
       sprite(p, pos.clone().addScaledVector(up, y - 0.5), bg + text, () => label(text, bg), 0.52)
     }
   }
-  return sprites
+  return { sprites, texturedDrops }
 }

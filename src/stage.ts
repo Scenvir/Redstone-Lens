@@ -8,6 +8,16 @@ import { included } from './mesh'
 import type { Network } from './inspection'
 import type { Pack } from './assets'
 
+// Sprite raycasts hit the entire quad, including the transparent border of an item.
+function visibleHit({ object, uv }: T.Intersection) {
+  if (object.userData.ghost) return false
+  if (!object.userData.drop || !uv) return true
+  const canvas = (object as T.Sprite).material.map!.image as HTMLCanvasElement
+  const x = Math.min(canvas.width - 1, Math.floor(uv.x * canvas.width))
+  const y = Math.min(canvas.height - 1, Math.floor((1 - uv.y) * canvas.height))
+  return canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[3] > 0
+}
+
 function tag(lines: string[], sign: boolean) {
   const canvas = document.createElement('canvas')
   canvas.width = 384
@@ -53,6 +63,7 @@ export class Stage {
   animating = false
   disposed = false
   labels: T.Sprite[] = []
+  private built?: { scene: Scene; filters: Filters; pack?: Pack; drops: Set<Part>; fallback: number }
   constructor(node: HTMLElement, select: (p?: Part, focus?: boolean) => void) {
     const canvas = this.renderer.domElement
     node.appendChild(canvas)
@@ -89,20 +100,26 @@ export class Stage {
         ),
         this.cam,
       )
-      const labelHit = ray.intersectObjects(
-        this.labels.filter((l) => l.visible && !(l.material as T.SpriteMaterial).depthTest),
-        false,
-      )[0]
+      const labelHit = ray
+        .intersectObjects(
+          this.labels.filter((l) => l.visible && !(l.material as T.SpriteMaterial).depthTest),
+          false,
+        )
+        .find(visibleHit)
       if (labelHit) {
         select(labelHit.object.userData.owner, focus)
         return
       }
       const hits = ray.intersectObjects(
-        this.mesh.children.filter((c) => c.userData.parts),
+        [
+          ...this.mesh.children.filter((c) => c.userData.parts),
+          ...this.labels.filter((l) => l.userData.drop && l.material.depthTest),
+        ],
         false,
       )
-      const hit = hits.find((h) => !h.object.userData.ghost)
-      select(hit?.object.userData.parts[Math.floor((hit.faceIndex ?? 0) / 2)], focus)
+      const hit = hits.find(visibleHit)
+      const data = hit?.object.userData
+      select(data?.owner ?? data?.parts[Math.floor((hit?.faceIndex ?? 0) / 2)], focus)
     }
     canvas.addEventListener('pointerup', (e) => choose(e, false))
     canvas.addEventListener('dblclick', (e) => choose(e, true))
@@ -129,6 +146,8 @@ export class Stage {
     // Keep the front-most inventory icon readable when containers line up.
     const projected: { sprite: T.Sprite; v: T.Vector3 }[] = []
     for (const label of this.labels) {
+      // A dropped item's sprite is its entire model, not a screen-sized annotation.
+      if (label.userData.drop) continue
       const [w, h] = label.userData.extent
       const factor = Math.min(1, 58 / (w * scale))
       label.scale.set(w * factor, h * factor, 1)
@@ -167,8 +186,15 @@ export class Stage {
     this.controls.update()
     this.layout()
   }
-  update(data: Scene, f: Filters, net: Network, pack?: Pack, reset = false) {
+  resetScene() {
+    this.built = undefined
+    this.labels = []
     clear(this.mesh)
+    clear(this.extras)
+    this.highlight.visible = false
+    this.renderer.clear()
+  }
+  update(data: Scene, f: Filters, net: Network, pack?: Pack, reset = false) {
     clear(this.extras)
     this.span
       .fromArray(data.max)
@@ -177,8 +203,39 @@ export class Stage {
     this.home.fromArray(data.min).addScaledVector(this.span, 0.5)
     this.frame = Math.max(4, this.span.length() * 0.99, Math.max(...this.span.toArray()) * 1.08)
     const parts = f.changes ? [...f.changes.keys()] : data.parts
-    const n = assemble(this.mesh, parts, f, pack)
-    this.labels = addLayers(this.extras, parts, f, net, pack)
+    const { sprites, texturedDrops } = addLayers(this.extras, parts, f, net, pack)
+    this.labels = sprites
+    // Annotation-only changes can reuse the vertex buffers and GPU textures.
+    const prev = this.built
+    const keys: (keyof Filters)[] = [
+      'lo',
+      'hi',
+      'entities',
+      'invisible',
+      'boxes',
+      'xray',
+      'inventory',
+      'fillId',
+      'path',
+      'changes',
+    ]
+    if (
+      !prev ||
+      prev.scene !== data ||
+      prev.pack !== pack ||
+      keys.some((k) => prev.filters[k] !== f[k]) ||
+      prev.drops.size !== texturedDrops.size ||
+      [...texturedDrops].some((p) => !prev.drops.has(p))
+    ) {
+      clear(this.mesh)
+      const fallback = assemble(this.mesh, parts, f, pack, texturedDrops)
+      this.built = { scene: data, filters: f, pack, drops: texturedDrops, fallback }
+    } else if (prev.filters.opacity !== f.opacity) {
+      for (const child of this.mesh.children)
+        if (child.userData.ghost)
+          (child as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>).material.opacity = f.opacity
+      prev.filters = f
+    }
     const floor = f.lo[1] - 0.07
     if (f.grid) {
       const lines: number[] = []
@@ -228,7 +285,7 @@ export class Stage {
     }
     if (reset) this.view()
     this.render()
-    return n
+    return this.built!.fallback
   }
   mark(p?: Part, focus = false) {
     this.highlight.visible = !!p
