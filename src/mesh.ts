@@ -26,13 +26,34 @@ const faces = [0, 2, 1, 0, 3, 2]
 const directions: Record<string, number> = { south: 180, north: 0, east: -90, west: 90 }
 export const changes = { added: 0x10bea0, removed: 0xef4867, changed: 0xff9e28 }
 export interface Filters {
-  low: number
-  high: number
+  lo: Vec
+  hi: Vec
+  axis: 0 | 1 | 2
+  single: boolean
+  quantities: boolean
+  fillId: string
+  opacity: number
+  signal: boolean
+  logic: boolean
+  flow: boolean
+  power: boolean
+  machinery: boolean
+  xray: boolean
+  motion: boolean
+  invisible: boolean
+  arrows: boolean
+  path?: Set<Part>
   inventory: boolean
   entities: boolean
   grid: boolean
   boxes: boolean
   changes?: Map<Part, number>
+}
+export function included(p: Part, f: Filters) {
+  return (
+    (p.kind === 'block' || (f.entities && (f.invisible || !p.nbt?.Invisible))) &&
+    p.pos.every((n, i) => Math.floor(n) >= f.lo[i] && Math.floor(n) <= f.hi[i])
+  )
 }
 export function center(p: Part) {
   const v = new T.Vector3(...p.pos)
@@ -88,7 +109,7 @@ class Batch {
     for (const n of faces) this.indices.push(start + n)
     this.parts.push(p)
   }
-  finish(scene: T.Group, map: T.Texture | null, opacity: number) {
+  finish(scene: T.Group, map: T.Texture | null, opacity: number, ghost: boolean) {
     if (!this.parts.length) return
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.vertices, 3))
@@ -106,6 +127,7 @@ class Batch {
     })
     const mesh = new T.Mesh(g, m)
     mesh.userData.parts = this.parts
+    mesh.userData.ghost = ghost
     mesh.renderOrder = opacity < 1 ? 1 : 0
     scene.add(mesh)
   }
@@ -134,12 +156,7 @@ const solid = (k: string) =>
 export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: Pack) {
   const batches = Array.from({ length: 6 }, () => new Batch())
   let count = 0
-  const visible = parts.filter(
-    (p) =>
-      (filter.entities || p.kind === 'block') &&
-      Math.floor(p.pos[1]) >= filter.low &&
-      Math.floor(p.pos[1]) <= filter.high,
-  )
+  const visible = parts.filter((p) => included(p, filter))
   const occupied = new Map<string, string>()
   for (const p of visible)
     if (p.kind === 'block' && solid(simple(p.id))) occupied.set(p.pos.join(), simple(p.id))
@@ -154,13 +171,18 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
     const k = simple(part.id),
       entity = part.kind === 'entity',
       state = part.state
-    const tint = filter.changes?.get(part)
-    const dim = filter.inventory && !entity && !isStorage(part) && !tint
+    const tint = filter.changes?.get(part) ?? (filter.path?.has(part) ? 0x39bbad : undefined)
+    const storage = isStorage(part) && (!filter.fillId || part.items.some((i) => i.id === filter.fillId))
+    const dim =
+      !tint && !entity && (filter.xray || (filter.inventory && !storage) || Boolean(filter.path))
     const translucent = /glass|water|bubble_column|slime_block|honey_block|portal/.test(k)
     const type = dim ? 2 : translucent && !tint ? 1 : 0
     const base = new T.Vector3(...part.pos)
     if (entity) base.sub(new T.Vector3(0.5, 0, 0.5))
     const rotation = new T.Quaternion()
+    let uvBox: number[] | undefined
+    let entityTile: UV | undefined
+    let bodyPos: T.Vector3 | undefined, bodyRot: T.Quaternion | undefined
     const draw = (lo: Vec, hi: Vec, col: number, element?: any, model?: any) => {
       const r = element?.rotation
       let origin: T.Vector3 | undefined,
@@ -171,6 +193,12 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
       }
       for (let j = 0; j < 8; j++) {
         const v = vertex[j].set(j & 1 ? hi[0] : lo[0], j & 2 ? hi[1] : lo[1], j & 4 ? hi[2] : lo[2])
+        if (!element && !entity && k.endsWith('wall_torch')) {
+          v.sub(new T.Vector3(8, 0, 8))
+            .applyAxisAngle(axis.x, -Math.PI / 8)
+            .add(new T.Vector3(8, 3.5, 15.5))
+        }
+        if (bodyPos && bodyRot) v.sub(bodyPos).applyQuaternion(bodyRot).add(bodyPos)
         if (origin) v.sub(origin).applyQuaternion(local).add(origin)
         v.sub(pivot).applyQuaternion(rotation).add(pivot)
         if (entity && part.nbt.Small) {
@@ -192,10 +220,22 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
           if (neighbor && (!neighbor.includes('glass') || neighbor === k)) continue
         }
         if (++count > 390000) throw Error('可见几何过多，请缩小层范围或分区导出')
-        const tile = face && pack?.images.get(pack.texture(model, face.texture))
+        const tile = entityTile ?? (face && pack?.images.get(pack.texture(model, face.texture)))
         const uv: UV = [0, 0, 1, 1]
         if (tile) {
-          const a = face.uv ?? defaultUV(label, lo, hi)
+          let a = face?.uv ?? defaultUV(label, lo, hi)
+          if (entityTile && uvBox) {
+            const [u, v, w, h, d, th] = uvBox
+            const [s, t, sw, sh] = [
+              [u, v + d, d, h],
+              [u + d + w, v + d, d, h],
+              [u + d, v, w, d],
+              [u + d + w, v, w, d],
+              [u + d + w + d, v + d, w, h],
+              [u + d, v + d, w, h],
+            ][side]
+            a = [s / 4, (t * 16) / th, (s + sw) / 4, ((t + sh) * 16) / th]
+          }
           for (let i = 0; i < 4; i++) {
             const n = (tile[i % 2] + 0.4 + a[i] * 1.95) / 2048
             uv[i] = i % 2 ? 1 - n : n
@@ -225,15 +265,64 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
       }
     } else {
       if (!entity && pack) simplified++
-      const angle = entity ? -Number(part.nbt.Rotation?.[0] ?? 0) : (directions[state.facing] ?? 0)
+      const angle = entity
+        ? -Number(part.nbt.Rotation?.[0] ?? 0)
+        : k.endsWith('sign') && !k.includes('wall')
+          ? -Number(state.rotation ?? 0) * 22.5
+          : (directions[state.facing] ?? 0)
       rotation.setFromAxisAngle(axis.y, angle * rad)
       if (
         !entity &&
-        ['dropper', 'dispenser', 'observer'].includes(k) &&
+        ['dropper', 'dispenser', 'observer', 'piston', 'sticky_piston', 'piston_head'].includes(k) &&
         ['up', 'down'].includes(state.facing)
       )
         rotation.setFromAxisAngle(axis.x, state.facing === 'up' ? Math.PI / 2 : -Math.PI / 2)
-      for (const [x, y, z, w, h, d, c] of boxes(part)) draw([x, y, z], [x + w, y + h, z + d], c)
+      let i = 0
+      const standUV = [
+        [0, 32],
+        [8, 0],
+        [16, 0],
+        [40, 16],
+        [48, 16],
+        [0, 48],
+        [0, 26],
+        [0, 0],
+        [24, 0],
+        [32, 16],
+      ]
+      for (const [x, y, z, w, h, d, c] of boxes(part)) {
+        if (entity && k === 'armor_stand') {
+          const j = i + (part.nbt.NoBasePlate ? 1 : 0)
+          entityTile = pack?.images.get('@armorstand/armorstand')
+          uvBox = [...standUV[j], w, h, d, 64]
+          const name = [
+            '',
+            'RightLeg',
+            'Body',
+            'LeftLeg',
+            'Body',
+            'Body',
+            'Body',
+            'Head',
+            'RightArm',
+            'LeftArm',
+          ][j]
+          const pose = part.nbt.Pose?.[name]
+          if (Array.isArray(pose)) {
+            bodyPos = new T.Vector3(x + w / 2, j === 7 ? 23 : y + h, z + d / 2)
+            bodyRot = new T.Quaternion().setFromEuler(
+              new T.Euler(-pose[0] * rad, pose[1] * rad, -pose[2] * rad, 'ZYX'),
+            )
+          } else bodyPos = undefined
+        } else if (entity && (k.includes('minecart') || k.includes('boat'))) {
+          entityTile = pack?.images.get(
+            k.includes('minecart') ? '@minecart/minecart' : '@boat/' + k.replace(/(_chest)?_boat$/, ''),
+          )
+          uvBox = k.includes('minecart') ? [4, 13, 10, 3, 1, 32] : [5, 5, 10, 3, 1, 64]
+        }
+        draw([x, y, z], [x + w, y + h, z + d], c)
+        i++
+      }
     }
     if (entity && filter.boxes) group.add(new T.Box3Helper(bounds(part), 0xe555ac))
   }
@@ -245,6 +334,8 @@ export function assemble(group: T.Group, parts: Part[], filter: Filters, pack?: 
     map.minFilter = T.NearestFilter
     map.generateMipmaps = false
   }
-  batches.forEach((b, i) => b.finish(group, i >= 3 ? map : null, [1, 0.36, 0.035][i % 3]))
+  batches.forEach((b, i) =>
+    b.finish(group, i >= 3 ? map : null, [1, 0.36, filter.opacity][i % 3], i % 3 === 2),
+  )
   return simplified
 }

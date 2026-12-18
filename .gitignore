@@ -9,5 +9,6 @@ test-output/
 *.local
 *.png
 !docs/preview.png
+!docs/inventory.png
 *.webm
 .DS_Store

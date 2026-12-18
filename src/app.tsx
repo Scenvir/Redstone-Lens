@@ -5,7 +5,18 @@ import { Stage, download } from './stage'
 import { Pack } from './assets'
 import { decode, simple, diff, signLines, type Scene, type Part } from './litematic'
 import { names, isStorage, color, xyzText } from './models'
-import { changes, type Filters } from './mesh'
+import { network, known } from './inspection'
+import { Slices, Tools, Store, Details } from './panels'
+import {
+  emptyLibrary,
+  readLibrary,
+  saveLibrary,
+  remember,
+  forget,
+  restore,
+  type RecordInfo,
+} from './library'
+import { changes, included, type Filters } from './mesh'
 
 const icons = {
   cube: 'M12 2 2 7.5v9L12 22l10-5.5v-9L12 2Zm0 20V12L2 7.5M12 12l10-4.5',
@@ -65,15 +76,29 @@ function Button({
   )
 }
 const defaults = (s: Scene): Filters => ({
-  low: s.min[1],
-  high: s.max[1],
+  lo: s.min,
+  hi: s.max,
+  axis: 1,
+  single: false,
+  quantities: true,
+  fillId: '',
+  opacity: 0.055,
+  signal: false,
+  logic: false,
+  flow: false,
+  power: false,
+  machinery: false,
+  xray: false,
+  motion: false,
+  invisible: true,
+  arrows: false,
   inventory: false,
   entities: true,
   boxes: false,
   grid: false,
 })
 const example = demo()
-const tabs = ['检查', '材料', '实体', '对比']
+const tabs = ['检查', '材料', '实体', '对比', '图层']
 const count = (p: Part) => p.items.reduce((a, b) => a + b.count, 0)
 function totals(ids: [string, number][]) {
   const m = new Map<string, number>()
@@ -102,7 +127,6 @@ function App() {
     [f, setF] = useState(defaults(example)),
     [pack, setPack] = useState<Pack>()
   const [sel, setSel] = useState<Part>(),
-    [slot, setSlot] = useState<number>(),
     [tab, setTab] = useState(0)
   const [other, setOther] = useState<Scene>(),
     [q, search] = useState(''),
@@ -112,6 +136,67 @@ function App() {
     [drag, dragging] = useState(false)
   const [fallback, setFallback] = useState(0),
     [view, changeView] = useState('iso')
+  const [lib, setLib] = useState(emptyLibrary),
+    [manager, manage] = useState(false)
+  const [cacheOK, cacheAvailable] = useState(true)
+  const [rememberNext, setRememberNext] = useState(false)
+  const [overlay, setOverlay] = useState(false)
+  const [basePack, setBasePack] = useState<Pack>()
+  const [notice, note] = useState('')
+  const net = useMemo(() => network(data.parts), [data])
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        manage(false)
+        menu(false)
+        select()
+        setError('')
+        patch({ path: undefined })
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  useEffect(() => {
+    void action('正在检查本机材质…', async () => {
+      let saved
+      try {
+        saved = await readLibrary()
+      } catch {
+        cacheAvailable(false)
+        return
+      }
+      setLib(saved)
+      const entry = saved.list.find((e) => e.key === saved.selected)
+      if (entry) {
+        const next = await restore(entry)
+        await next.prepare(example.parts)
+        setPack(next)
+        setBasePack(next)
+      }
+    })
+  }, [])
+  async function chooseSaved(entry: RecordInfo) {
+    await action('正在加载本机材质…', async () => {
+      const next = await restore(entry)
+      await next.prepare(data.parts.concat(other?.parts ?? []))
+      setLib(await saveLibrary({ ...lib, selected: entry.key }))
+      setPack(next)
+      setBasePack(next)
+      manage(false)
+    })
+  }
+  async function unload() {
+    setPack(undefined)
+    setBasePack(undefined)
+    if (cacheOK)
+      try {
+        setLib(await saveLibrary({ ...lib, selected: '' }))
+      } catch {
+        cacheAvailable(false)
+      }
+  }
   const last = useRef<Scene | null>(null)
   const blocks = useMemo(() => data.parts.filter((p) => p.kind === 'block'), [data])
   const entities = useMemo(() => data.parts.filter((p) => p.kind === 'entity'), [data])
@@ -125,6 +210,18 @@ function App() {
     if (data.lights) pairs.push(['minecraft:light', data.lights])
     return totals(pairs)
   }, [blocks, data])
+  const extent = useMemo(
+    () =>
+      !other
+        ? data
+        : {
+            ...data,
+            min: data.min.map((n, i) => Math.min(n, other.min[i])) as Scene['min'],
+            max: data.max.map((n, i) => Math.max(n, other.max[i])) as Scene['max'],
+          },
+    [data, other],
+  )
+  const display = f.changes ? extent : data
   const comparison = useMemo(() => (other ? diff(data, other) : null), [data, other])
   const label = (id: string) =>
     pack?.lang['block.' + id.replace(':', '.')] ??
@@ -144,16 +241,20 @@ function App() {
   }
   const patch = (d: Partial<Filters>) => setF((prev) => ({ ...prev, ...d }))
   const select = (p?: Part, focus = false) => {
+    setF((prev) => (prev.path ? { ...prev, path: undefined } : prev))
     document.querySelector('article')?.scrollTo(0, 0)
     setSel(p)
-    setSlot(undefined)
+
     setTab(0)
     search('')
     if (p && focus) {
       setF((prev) => ({
         ...prev,
-        low: Math.min(prev.low, Math.floor(p.pos[1])),
-        high: Math.max(prev.high, Math.floor(p.pos[1])),
+        lo: prev.lo.map((n, i) => Math.min(n, Math.floor(p.pos[i]))) as Filters['lo'],
+        hi: prev.hi.map((n, i) => Math.max(n, Math.floor(p.pos[i]))) as Filters['hi'],
+        single: false,
+        invisible: p.nbt?.Invisible ? true : prev.invisible,
+        fillId: p.items.some((t) => t.id === prev.fillId) ? prev.fillId : '',
         entities: prev.entities || p.kind === 'entity',
         changes: prev.changes?.has(p) ? prev.changes : undefined,
       }))
@@ -162,7 +263,7 @@ function App() {
   }
   useEffect(() => {
     try {
-      stage.current = new Stage(node.current!, (p) => select(p))
+      stage.current = new Stage(node.current!, select)
     } catch {
       setError('无法启动 WebGL 2，请在 Chrome 或 Edge 中启用图形加速后重新打开。')
     }
@@ -172,22 +273,15 @@ function App() {
     const s = stage.current
     if (!s) return
     try {
-      setFallback(s.update(data, f, pack, last.current !== data))
-      last.current = data
-      s.mark(
-        sel &&
-          sel.pos[1] >= f.low &&
-          Math.floor(sel.pos[1]) <= f.high &&
-          (sel.kind === 'block' || f.entities)
-          ? sel
-          : undefined,
-      )
+      setFallback(s.update(display, f, net, pack, last.current !== display))
+      last.current = display
+      s.mark(sel && included(sel, f) ? sel : undefined)
     } catch (e) {
       setError(String(e))
     }
-  }, [data, f, pack])
+  }, [display, f, pack])
   useEffect(() => {
-    stage.current?.mark(sel)
+    stage.current?.mark(sel && included(sel, f) ? sel : undefined)
   }, [sel])
   useEffect(() => () => pack?.dispose(), [pack])
   async function action(message: string, fn: () => Promise<void>) {
@@ -210,23 +304,53 @@ function App() {
       if (file.size > 160 * 1024 * 1024) throw Error('文件过大')
       const bytes = new Uint8Array(await file.arrayBuffer())
       if (/\.(jar|zip)$/i.test(file.name) && !compare) {
-        const next = new Pack(file.name, bytes)
+        const isOverlay = overlay && basePack && file.name.toLowerCase().endsWith('.zip')
+        const next = new Pack(
+          isOverlay ? basePack!.title + ' + ' + file.name : file.name,
+          bytes,
+          isOverlay ? basePack : undefined,
+        )
         await next.prepare(data.parts.concat(other?.parts ?? []))
+        if (!isOverlay) setBasePack(next)
         setPack(next)
+        manage(false)
+        setOverlay(false)
+        if (cacheOK && rememberNext) setLib(await remember(lib, next))
         return
       }
       if (!/\.litematic$/i.test(file.name)) throw Error('请选择 .litematic 投影')
       const next = decode(bytes, file.name)
-      if (pack) await pack.prepare(next.parts)
+      const entry =
+        lib.auto &&
+        next.version &&
+        !compare &&
+        next.version !== pack?.version &&
+        lib.list.find((e) => e.version === next.version)
+      if (entry) {
+        const restored = await restore(entry)
+        await restored.prepare(next.parts)
+        setBasePack(restored)
+        setPack(restored)
+        setLib(await saveLibrary({ ...lib, selected: entry.key }))
+      } else if (pack) await pack.prepare(next.parts)
       select()
       if (compare) {
         setOther(next)
-        patch({ changes: undefined })
+        patch({ changes: undefined, lo: data.min, hi: data.max, single: false })
         setTab(3)
         return
       }
       setOther(undefined)
-      setF(defaults(next))
+      setF((prev) => ({
+        ...defaults(next),
+        opacity: prev.opacity,
+        quantities: prev.quantities,
+        signal: prev.signal,
+        logic: prev.logic,
+        power: prev.power,
+        flow: prev.flow,
+        machinery: prev.machinery,
+      }))
       setData(next)
       changeView('iso')
     })
@@ -249,7 +373,14 @@ function App() {
     const map = new Map<Part, number>()
     for (const key of ['added', 'removed', 'changed'] as const)
       for (const p of comparison[key]) map.set(p, changes[key])
-    patch({ changes: f.changes ? undefined : map })
+    const scene = f.changes ? data : extent
+    patch({
+      changes: f.changes ? undefined : map,
+      lo: scene.min,
+      hi: scene.max,
+      single: false,
+      path: undefined,
+    })
     setSel(undefined)
   }
   const rows = (items: Part[]) => {
@@ -270,7 +401,7 @@ function App() {
               {label(p.id)}
               <small>{xyzText(p.pos)}</small>
             </span>
-            {isStorage(p) && <b>{count(p)}</b>}
+            {isStorage(p) && <b>{known(p) ? count(p) : '?'}</b>}
             <Icon name="arrow" />
           </button>
         ))}
@@ -290,20 +421,6 @@ function App() {
   )
   function inspector(p: Part) {
     const k = simple(p.id)
-    const size = Math.min(
-      128,
-      Math.max(
-        k === 'hopper' || k === 'hopper_minecart'
-          ? 5
-          : /dispenser|dropper|crafter/.test(k)
-            ? 9
-            : /furnace/.test(k)
-              ? 3
-              : 27,
-        ...p.items.slice(0, 256).map((i) => i.slot + 1),
-      ),
-    )
-    const item = p.items.find((i) => i.slot === slot)
     return (
       <>
         <div className="head">
@@ -318,50 +435,60 @@ function App() {
           <dt>区域</dt>
           <dd>{p.region}</dd>
         </dl>
+        <button
+          className="wide"
+          onClick={() => {
+            const layer = Math.floor(p.pos[f.axis])
+            const lo = [...f.lo] as Filters['lo'],
+              hi = [...f.hi] as Filters['hi']
+            lo[f.axis] = hi[f.axis] = layer
+            patch({ lo, hi, single: true })
+          }}
+        >
+          只看所在 {'XYZ'[f.axis]} 层
+        </button>
+        {other && p.kind === 'block' && (
+          <details open>
+            <summary>版本对照 · 当前坐标</summary>
+            {[data, other].map((src, i) => {
+              const obj = src.parts.find((v) => v.kind === 'block' && v.pos.join() === p.pos.join())
+              return (
+                <section key={i}>
+                  <h3>
+                    {i ? '新版' : '旧版'} · {obj ? label(obj.id) : '空气'}
+                  </h3>
+                  {obj && (
+                    <>
+                      <code>{obj.id}</code>
+                      <pre>{JSON.stringify(obj.state, null, 2)}</pre>
+                      {isStorage(obj) && (
+                        <p>
+                          {known(obj)
+                            ? obj.items
+                                .map((t) => t.slot + ' ' + label(t.id) + ' ×' + t.count)
+                                .join(' / ') || '空'
+                            : '未记录'}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </section>
+              )
+            })}
+          </details>
+        )}
+        <Details p={p} label={label} glyph={glyph} />
         {isStorage(p) && (
-          <>
-            <h3>
-              容器库存 <b>{count(p)} 件</b>
-            </h3>
-            {!Array.isArray(p.nbt?.Items) && !p.items.length && (
-              <p>文件未记录 Items，无法判断实际库存。</p>
-            )}
-            <div
-              className="slots"
-              style={{ gridTemplateColumns: 'repeat(' + Math.min(9, size) + ',1fr)' }}
-            >
-              {Array.from({ length: size }, (_, i) => {
-                const it = p.items.find((x) => x.slot === i)
-                return (
-                  <button
-                    key={i}
-                    aria-pressed={slot === i}
-                    title={'槽 ' + i + ' · ' + (it ? label(it.id) + ' × ' + it.count : '空')}
-                    onClick={() => setSlot(i)}
-                  >
-                    {it && (
-                      <>
-                        {glyph(it.id)}
-                        <b>{it.count}</b>
-                      </>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-            {slot !== undefined && (
-              <p>
-                槽 {slot} · {item ? label(item.id) + ' × ' + item.count : '空'}
-              </p>
-            )}
-            {totals(p.items.map((i) => [i.id, i.count])).map(([id, n]) => (
-              <div className="summary" key={id}>
-                {glyph(id)}
-                {label(id)}
-                <b>{n}</b>
-              </div>
-            ))}
-          </>
+          <Store
+            key={p.pos.join() + p.id}
+            p={p}
+            net={net}
+            label={label}
+            glyph={glyph}
+            patch={patch}
+            f={f}
+            select={select}
+          />
         )}
         {p.nbt?.Item?.id && (
           <div className="summary">
@@ -398,12 +525,6 @@ function App() {
       </>
     )
   }
-  const y0 = data.min[1],
-    y1 = data.max[1]
-  const heights = [
-    ['low', '下限'],
-    ['high', '上限'],
-  ] as const
   return (
     <main
       onDragOver={(e) => {
@@ -436,10 +557,13 @@ function App() {
         <div className="actions">
           <Button
             icon="pack"
-            tip="从本机加载客户端 JAR 或完整资源包"
-            run={() => jarInput.current?.click()}
+            tip="材质管理"
+            run={() => {
+              manage(true)
+              note('')
+            }}
           >
-            {pack ? '更换材质' : '加载材质'}
+            {pack ? '管理材质' : '加载材质'}
           </Button>
           <Button icon="save" tip="导出" run={() => menu(!exportOpen)}>
             导出
@@ -481,6 +605,15 @@ function App() {
             ))}
           </div>
           <div className="tools">
+            <Button
+              icon="pack"
+              tip="工程图层"
+              on={tab === 4}
+              run={() => {
+                setTab(4)
+                document.querySelector('article')?.scrollTo(0, 0)
+              }}
+            />
             <Button icon="reset" tip="重置视角" run={() => focusView('iso')} />
             <Button
               icon="grid"
@@ -519,33 +652,8 @@ function App() {
               差异视图 ×
             </button>
           )}
-          <div className="layers">
-            <Icon name="pack" />
-            <strong>Y 轴剖切</strong>
-            {heights.map(([k, title]) => (
-              <label key={k}>
-                {title}
-                <input
-                  type="range"
-                  aria-label={title}
-                  min={y0}
-                  max={y1}
-                  value={f[k]}
-                  onChange={(e) =>
-                    patch({
-                      [k]:
-                        k === 'low'
-                          ? Math.min(+e.target.value, f.high)
-                          : Math.max(+e.target.value, f.low),
-                    })
-                  }
-                />
-                <b>{f[k]}</b>
-              </label>
-            ))}
-            <button onClick={() => patch({ low: y0, high: y1 })}>全部</button>
-          </div>
-          <div className="hint">拖动旋转　·　右键平移　·　滚轮缩放　·　点选检查</div>
+          <Slices f={f} patch={patch} data={display} sel={sel} />
+          <div className="hint">左键旋转　·　中键平移　·　滚轮缩放　·　双击聚焦　·　↑ ↓ 换层</div>
         </section>
         <aside>
           <div className="stats">
@@ -576,12 +684,24 @@ function App() {
             ))}
           </nav>
           <article>
+            {tab === 4 && <Tools f={f} patch={patch} goods={goods} label={label} />}
+
             {tab === 0 &&
               (sel ? (
                 inspector(sel)
               ) : (
                 <>
                   <h3>投影信息</h3>
+                  {!!net.warnings.length && (
+                    <details>
+                      <summary>检查提示 · {net.warnings.length}</summary>
+                      {net.warnings.slice(0, 100).map(({ p, text }, i) => (
+                        <button key={i} className="row" onClick={() => select(p, true)}>
+                          {text} · {xyzText(p.pos)}
+                        </button>
+                      ))}
+                    </details>
+                  )}
                   {!!data.lights && (
                     <p>已隐藏 {data.lights} 个隐形光源。材料清单保留数量，差异视图忽略光源。</p>
                   )}
@@ -697,11 +817,14 @@ function App() {
               <>
                 <span>
                   {pack.title} · {fallback} 个简化方块
+                  {pack.version && data.version && pack.version !== data.version
+                    ? ' · 数据版本不匹配'
+                    : ''}
                 </span>
-                <Button icon="close" tip="卸载材质" run={() => setPack(undefined)} />
+                <Button icon="close" tip="卸载材质" run={() => void unload()} />
               </>
             ) : (
-              <span>加载本机游戏 JAR 可显示原版方块材质</span>
+              <button onClick={() => manage(true)}>加载本机游戏 JAR 可显示原版方块材质</button>
             )}
           </div>
         </aside>
@@ -712,8 +835,122 @@ function App() {
           仅在本机处理
         </span>
         <span>拖入 .litematic 打开投影</span>
-        <span>v0.1.0</span>
+        <span>v0.2.0</span>
       </footer>
+      {manager && (
+        <div className="shade" onClick={() => manage(false)}>
+          <section
+            role="dialog"
+            aria-label="材质管理"
+            className="manager"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="head">
+              <Icon name="pack" />
+              <strong>材质管理</strong>
+              <Button icon="close" tip="关闭材质管理" run={() => manage(false)} />
+            </div>
+            <p>
+              客户端 JAR
+              只用于读取模型与贴图。记忆功能会将筛选后的资源保存在当前浏览器，不会保存投影或游戏代码。
+            </p>
+            <div className="cacheRow">
+              <button
+                className="primary"
+                onClick={() => {
+                  setOverlay(false)
+                  jarInput.current?.click()
+                }}
+              >
+                导入 JAR 或完整包
+              </button>
+              <button
+                disabled={!basePack}
+                onClick={() => {
+                  setOverlay(true)
+                  jarInput.current?.click()
+                }}
+              >
+                叠加资源包 ZIP
+              </button>
+            </div>
+            {cacheOK ? (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={rememberNext}
+                    onChange={(e) => setRememberNext(e.target.checked)}
+                  />
+                  记住接下来导入的材质
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={lib.auto}
+                    onChange={(e) => {
+                      const auto = e.target.checked
+                      void action('保存偏好…', async () => setLib(await saveLibrary({ ...lib, auto })))
+                    }}
+                  />
+                  按投影数据版本自动匹配
+                </label>
+              </>
+            ) : (
+              <p>浏览器无法使用本地数据库，本次仍可加载材质。</p>
+            )}
+            {pack && (
+              <div className="cacheRow">
+                <span>
+                  {pack.title} · {pack.version || '版本未知'}
+                </span>
+                {cacheOK && (
+                  <button
+                    onClick={() =>
+                      void action('保存中…', async () => {
+                        setLib(await remember(lib, pack))
+                        note('已记住当前材质')
+                      })
+                    }
+                  >
+                    记住当前材质
+                  </button>
+                )}
+              </div>
+            )}
+            <h3>
+              本机已保存 <b>{lib.list.length}</b>
+            </h3>
+            {lib.list.map((entry) => (
+              <div className="cacheRow" key={entry.key}>
+                <button
+                  aria-pressed={pack?.title === entry.title}
+                  onClick={() => void chooseSaved(entry)}
+                >
+                  {entry.title} · {entry.version || '未知'}
+                </button>
+                <button
+                  onClick={() =>
+                    void action('移除缓存…', async () => setLib(await forget(lib, entry.key)))
+                  }
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+            {notice && <p>{notice}</p>}
+            <button
+              className="wide"
+              onClick={() => {
+                void unload()
+                manage(false)
+              }}
+            >
+              切换到简化模型
+            </button>
+          </section>
+        </div>
+      )}
       {error && (
         <div role="alert">
           {error}

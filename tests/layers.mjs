@@ -1,0 +1,142 @@
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { mkdirSync } from 'node:fs'
+import { zipSync, strToU8 } from 'fflate'
+mkdirSync('test-output', { recursive: true })
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 840 } })
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url())) errors.push('external request')
+  })
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 200))
+  })
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  const shot = async (name) => {
+    await page.waitForTimeout(180)
+    await page.screenshot({ path: 'test-output/' + name + '.png' })
+  }
+  async function idle() {
+    await page.locator('.overlay').waitFor({ state: 'hidden' })
+    assert.deepEqual(await page.locator('[role=alert]').allTextContents(), [])
+  }
+  async function input(i, value) {
+    await page.locator('input[type=file]').nth(i).setInputFiles(value)
+    await idle()
+  }
+  await page.goto(pathToFileURL(resolve('dist/Redstone-Lens.html')).href)
+  await idle()
+  const canvas = page.locator('canvas'),
+    box = await canvas.boundingBox()
+  const photo = () => canvas.screenshot({ animations: 'disabled' })
+  async function drag(button) {
+    await page.mouse.move(box.x + 305, box.y + 160)
+    await page.mouse.down({ button })
+    await page.mouse.move(box.x + 406, box.y + 240, { steps: 6 })
+    await page.mouse.up({ button })
+  }
+  const a = await photo()
+  await drag('right')
+  assert((await photo()).equals(a))
+  await drag('middle')
+  assert(!(await photo()).equals(a))
+  await click('重置视角')
+  const value = (name) => page.locator('[aria-label="' + name + '数值"]')
+  const set = async (k, n) => {
+    await value(k).fill(String(n))
+    await value(k).press('Enter')
+    assert.equal(await value(k).inputValue(), String(n))
+  }
+  await set('下限', 1)
+  await set('上限', 2)
+  await click('X')
+  await set('上限', 6)
+  await click('Z')
+  await set('下限', 2)
+  await click('Y')
+  assert.equal(await value('下限').inputValue(), '1')
+  await click('单层')
+  await page.locator('.hint').click()
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await value('下限').inputValue(), '2')
+  await click('全部')
+  assert.equal(await value('上限').inputValue(), '3')
+  await click('图层')
+  await click('中继器档位、锁定与比较器模式')
+  await click('红石粉强度与堆肥桶等级')
+  await click('漏斗、投掷器与发射器方向')
+  await shot('layers')
+  await click('容器物品图标')
+  await page.selectOption('select', 'minecraft:redstone')
+  await click('容器信号强度')
+  await shot('filtered')
+  await page.reload()
+  await idle()
+  await page.locator('.tools [title="容器透视"]').click()
+  await shot('icons')
+  await click('实体')
+  await page.locator('article .row').first().click()
+  assert.match(await page.locator('article').innerText(), /偏航/)
+  await page.keyboard.press('Escape')
+  await page.locator('article .row').first().click()
+  assert.equal(await page.locator('.slots button').count(), 9)
+  assert.match(await page.locator('article').innerText(), /比较器输出/)
+  await click('高亮上下游路径')
+  await shot('routing')
+  await page.keyboard.press('Escape')
+  await click('重置视角')
+  const [jar, schematic] = process.argv.slice(2)
+  if (jar) {
+    await click('材质管理')
+    await page.getByLabel('记住接下来导入的材质').check()
+    await input(1, jar)
+    await page.reload()
+    await page.getByText('本地材质', { exact: true }).waitFor()
+    await idle()
+    if (schematic) await input(0, schematic)
+    await page.locator('.tools [title="容器透视"]').click()
+    await shot('packicons')
+    await click('材质管理')
+    await shot('library')
+    await click('移除')
+    await click('切换到简化模型')
+    await idle()
+    await page.reload()
+    await idle()
+    await page.getByText('简化模型', { exact: true }).waitFor()
+  }
+  const fixture = zipSync({
+    'assets/minecraft/blockstates/stone.json': strToU8('{}'),
+    'version.json': strToU8('{"world_version":42}'),
+  })
+  await input(1, { name: 'fixture.jar', mimeType: 'application/zip', buffer: Buffer.from(fixture) })
+  await click('材质管理')
+  const waitChooser = page.waitForEvent('filechooser')
+  await click('叠加资源包 ZIP')
+  const chooser = await waitChooser
+  await chooser.setFiles({
+    name: 'test.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(
+      zipSync({ 'assets/minecraft/lang/zh_cn.json': strToU8('{"block.minecraft.dropper":"测试叠加"}') }),
+    ),
+  })
+  await idle()
+  assert.match(await page.locator('article').innerText(), /测试叠加/)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot('small')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.deepEqual(errors, [])
+  console.log('PASS: mouse, slices, filters, route, entities, cache and overlays')
+} finally {
+  await browser.close()
+}

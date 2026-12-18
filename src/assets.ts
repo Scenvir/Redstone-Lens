@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { simple, type Part, type Props } from './litematic'
 
-type Files = Record<string, Uint8Array>
+export type Files = Record<string, Uint8Array>
 export interface Shape {
   model: any
   x: number
@@ -29,25 +29,36 @@ export class Pack {
   icons = new Map<string, string>()
   atlas = document.createElement('canvas')
   lang: Record<string, string> = {}
-  constructor(title: string, raw: Uint8Array) {
+  version = 0
+  icons2d = new Map<string, ImageBitmap>()
+  constructor(title: string, raw: Uint8Array | Files, base?: Pack) {
     this.title = title
     let size = 0,
       count = 0
-    if (raw.length > 160 * 1024 * 1024) throw Error('资源文件过大')
-    this.files = unzipSync(raw, {
-      filter: (f) => {
-        if (
-          !/^assets\/minecraft\/(blockstates\/.*\.json|models\/block\/.*\.json|textures\/(block|item)\/.*\.png|lang\/zh_cn\.json)$/.test(
-            f.name,
+    if (raw instanceof Uint8Array) {
+      if (raw.length > 160 * 1024 * 1024) throw Error('资源文件过大')
+      this.files = unzipSync(raw, {
+        filter: (f) => {
+          if (
+            f.name !== 'version.json' &&
+            !/^assets\/minecraft\/(blockstates\/.*\.json|models\/block\/.*\.json|textures\/(block|item|entity\/armorstand|entity\/minecart|entity\/boat|entity\/chest_boat)\/.*\.png|lang\/zh_cn\.json)$/.test(
+              f.name,
+            )
           )
-        )
-          return false
-        size += f.originalSize
-        if (f.originalSize > 4194304 || size > 110 * 1024 * 1024 || ++count > 30000)
-          throw Error('材质或模型数据超过安全上限')
-        return true
-      },
-    })
+            return false
+          size += f.originalSize
+          if (f.originalSize > 4194304 || size > 110 * 1024 * 1024 || ++count > 30000)
+            throw Error('材质或模型数据超过安全上限')
+          return true
+        },
+      })
+    } else this.files = raw
+    if (base) {
+      if (!Object.keys(this.files).some((p) => p.startsWith(root))) throw Error('没有可用的材质数据')
+      this.files = { ...base.files, ...this.files }
+    }
+    if (this.files['version.json'])
+      this.version = Number(JSON.parse(decoder.decode(this.files['version.json'])).world_version) || 0
     if (!this.files[root + 'blockstates/stone.json'])
       throw Error('未找到原版模型，请选择 Java 版客户端 JAR 或完整资源包')
     this.lang = this.json('lang/zh_cn') || {}
@@ -123,8 +134,40 @@ export class Pack {
   }
   dispose() {
     for (const url of this.icons.values()) URL.revokeObjectURL(url)
+    for (const img of this.icons2d.values()) img.close()
   }
   async prepare(parts: Part[]) {
+    const ids = new Set<string>()
+    for (const part of parts) {
+      for (const it of part.items) ids.add(simple(it.id))
+      if (part.kind === 'entity') {
+        ids.add(simple(part.nbt?.Item?.id ?? part.id))
+        if (part.id === 'minecraft:armor_stand') ids.add('@armorstand/armorstand')
+        if (part.id.includes('minecart')) ids.add('@minecart/minecart')
+        if (part.id.endsWith('_boat')) ids.add('@boat/' + simple(part.id).replace(/(_chest)?_boat$/, ''))
+      }
+    }
+    for (const id of ids) {
+      if (this.icons2d.has(id) || this.icons2d.size >= 512) continue
+      const paths = id.startsWith('@')
+        ? ['entity/' + id.slice(1)]
+        : ['item/' + id, 'block/' + id, 'block/' + id + '_side', 'block/' + id + '_top']
+      for (const path of paths) {
+        const data = this.files[root + 'textures/' + path + '.png']
+        if (!data || data.length < 24) continue
+        const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
+        if (dv.getUint32(16) * dv.getUint32(20) > 1048576) continue
+        try {
+          const icon = await createImageBitmap(new Blob([new Uint8Array(data)], { type: 'image/png' }), {
+            resizeWidth: 64,
+            resizeHeight: 64,
+            resizeQuality: 'pixelated',
+          })
+          this.icons2d.set(id, icon)
+          break
+        } catch {}
+      }
+    }
     const paths = new Set<string>()
     const seen = new Set<string>()
     for (const p of parts) {
@@ -136,11 +179,18 @@ export class Pack {
           for (const face of Object.values<any>(e.faces ?? {}))
             paths.add(this.texture(model, face.texture))
     }
+    for (const id of ids) if (id.startsWith('@')) paths.add(id)
     const ctx = this.atlas.getContext('2d')!
     ctx.imageSmoothingEnabled = false
     for (const path of paths) {
       if (this.images.has(path) || this.images.size >= 3600) continue
-      const data = this.files[root + 'textures/block/' + path + '.png']
+      const data =
+        this.files[
+          root +
+            'textures/' +
+            (path.startsWith('@') ? 'entity/' + path.slice(1) : 'block/' + path) +
+            '.png'
+        ]
       if (!data || data.length < 24) continue
       const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
       if (v.getUint32(16) * v.getUint32(20) > 4194304) continue

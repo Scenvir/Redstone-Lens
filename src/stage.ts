@@ -3,7 +3,9 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { assemble, bounds, center, clear, type Filters } from './mesh'
 import type { Part, Scene } from './litematic'
 import { simple, signLines } from './litematic'
-import { isStorage, names } from './models'
+import { addLayers } from './layers'
+import { included } from './mesh'
+import type { Network } from './inspection'
 import type { Pack } from './assets'
 
 function tag(lines: string[], sign: boolean) {
@@ -50,7 +52,8 @@ export class Stage {
   frame = 10
   animating = false
   disposed = false
-  constructor(node: HTMLElement, select: (p?: Part) => void) {
+  labels: T.Sprite[] = []
+  constructor(node: HTMLElement, select: (p?: Part, focus?: boolean) => void) {
     const canvas = this.renderer.domElement
     node.appendChild(canvas)
     this.scene.add(this.mesh, this.extras, this.highlight)
@@ -59,6 +62,11 @@ export class Stage {
     ;(this.highlight.material as T.LineBasicMaterial).depthTest = false
     this.cam.position.set(19, 20, 30)
     this.controls = new OrbitControls(this.cam, canvas)
+    this.controls.mouseButtons.MIDDLE = T.MOUSE.PAN
+    this.controls.mouseButtons.RIGHT = null
+    canvas.addEventListener('auxclick', (e) => {
+      if (e.button === 1) e.preventDefault()
+    })
     this.controls.minZoom = 0.05
     this.controls.maxZoom = 120
     this.controls.addEventListener('change', () => this.render())
@@ -70,7 +78,7 @@ export class Stage {
       x = e.clientX
       y = e.clientY
     })
-    canvas.addEventListener('pointerup', (e) => {
+    const choose = (e: MouseEvent, focus: boolean) => {
       if (e.button !== 0 || Math.hypot(x - e.clientX, y - e.clientY) > 4) return
       const ray = new T.Raycaster()
       const r = canvas.getBoundingClientRect()
@@ -81,13 +89,23 @@ export class Stage {
         ),
         this.cam,
       )
+      const labelHit = ray.intersectObjects(
+        this.labels.filter((l) => l.visible && !(l.material as T.SpriteMaterial).depthTest),
+        false,
+      )[0]
+      if (labelHit) {
+        select(labelHit.object.userData.owner, focus)
+        return
+      }
       const hits = ray.intersectObjects(
         this.mesh.children.filter((c) => c.userData.parts),
         false,
       )
-      const hit = hits.find((h) => (h.object as T.Mesh<any, T.Material>).material.opacity > 0.1)
-      select(hit?.object.userData.parts[Math.floor((hit.faceIndex ?? 0) / 2)])
-    })
+      const hit = hits.find((h) => !h.object.userData.ghost)
+      select(hit?.object.userData.parts[Math.floor((hit.faceIndex ?? 0) / 2)], focus)
+    }
+    canvas.addEventListener('pointerup', (e) => choose(e, false))
+    canvas.addEventListener('dblclick', (e) => choose(e, true))
     this.layout()
   }
   layout() {
@@ -105,7 +123,30 @@ export class Stage {
     this.cam.updateProjectionMatrix()
   }
   render() {
-    if (!this.disposed) this.renderer.render(this.scene, this.cam)
+    if (this.disposed) return
+    const scale = (this.renderer.domElement.height * this.cam.zoom) / (this.cam.top - this.cam.bottom)
+    this.cam.updateMatrixWorld()
+    // Keep the front-most inventory icon readable when containers line up.
+    const projected: { sprite: T.Sprite; v: T.Vector3 }[] = []
+    for (const label of this.labels) {
+      const [w, h] = label.userData.extent
+      const factor = Math.min(1, 58 / (w * scale))
+      label.scale.set(w * factor, h * factor, 1)
+      label.visible = scale * w >= 9
+      if (label.visible && label.userData.storage)
+        projected.push({
+          sprite: label,
+          v: label.position.clone().applyMatrix4(this.cam.matrixWorldInverse),
+        })
+    }
+    const used: T.Vector3[] = []
+    for (const { sprite, v } of projected.sort((a, b) => b.v.z - a.v.z)) {
+      const gap = sprite.scale.x * 0.84
+      if (used.some((pos) => Math.abs(pos.x - v.x) < gap && Math.abs(pos.y - v.y) < gap))
+        sprite.visible = false
+      else used.push(v)
+    }
+    this.renderer.render(this.scene, this.cam)
   }
   view(mode = 'iso') {
     const dir =
@@ -126,7 +167,7 @@ export class Stage {
     this.controls.update()
     this.layout()
   }
-  update(data: Scene, f: Filters, pack?: Pack, reset = false) {
+  update(data: Scene, f: Filters, net: Network, pack?: Pack, reset = false) {
     clear(this.mesh)
     clear(this.extras)
     this.span
@@ -137,7 +178,8 @@ export class Stage {
     this.frame = Math.max(4, this.span.length() * 0.99, Math.max(...this.span.toArray()) * 1.08)
     const parts = f.changes ? [...f.changes.keys()] : data.parts
     const n = assemble(this.mesh, parts, f, pack)
-    const floor = data.min[1] - 0.07
+    this.labels = addLayers(this.extras, parts, f, net, pack)
+    const floor = f.lo[1] - 0.07
     if (f.grid) {
       const lines: number[] = []
       const x0 = Math.floor(data.min[0] / 16) * 16,
@@ -155,30 +197,8 @@ export class Stage {
     let tags = 0
     for (const p of parts) {
       const k = simple(p.id)
-      if (
-        Math.floor(p.pos[1]) < f.low ||
-        Math.floor(p.pos[1]) > f.high ||
-        (!f.entities && p.kind === 'entity')
-      )
-        continue
-      if (f.inventory && isStorage(p) && tags < 120) {
-        const total = p.items.reduce((a, b) => a + b.count, 0)
-        const same = p.items.length && p.items.every((i) => i.id === p.items[0].id)
-        const key = simple(p.items[0]?.id ?? '')
-        const sprite = tag(
-          [
-            total
-              ? (same ? (Object.hasOwn(names, key) ? names[key] : key) : 'Σ') + ' ×' + total
-              : p.nbt?.Items
-                ? '空'
-                : '未记录',
-          ],
-          false,
-        )
-        sprite.position.copy(center(p)).y += 0.58
-        this.extras.add(sprite)
-        tags++
-      } else if (!f.inventory && k.endsWith('sign') && tags < 120) {
+      if (!included(p, f)) continue
+      if (!f.inventory && k.endsWith('sign') && tags < 120) {
         const lines = signLines(p.nbt)
         if (lines.length) {
           const wall = k.includes('wall')
