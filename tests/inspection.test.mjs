@@ -25,7 +25,7 @@ test('container signals, component overrides, empty and missing inventory', () =
   assert.equal(measure(c).signal, 4)
   assert(!isStorage({ id: 'minecraft:tnt_minecart', items: [] }))
 })
-test('paired chest keeps left/right slot order and excludes missing partner', () => {
+test('paired chest puts Java ChestType.RIGHT first and excludes missing partner', () => {
   const a = block('chest', [1, 1, 1], { type: 'left', facing: 'north' }, [item('gold_ingot', 3)])
   const b = block('chest', [2, 1, 1], { type: 'right', facing: 'north' }, [item('paper', 5, 20)])
   const graph = network([a, b])
@@ -34,8 +34,9 @@ test('paired chest keeps left/right slot order and excludes missing partner', ()
   const m = measure(b, a)
   assert.deepEqual(
     m.items.map((i) => i.slot),
-    [0, 47],
+    [20, 27],
   )
+  assert.deepEqual(measure(a, b).items, m.items)
   assert.equal(m.size, 54)
   assert.equal(m.signal, 1)
   assert.equal(measure(a).signal, undefined)

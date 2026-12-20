@@ -1,3 +1,4 @@
+import { previewParts } from './limits.ts'
 import { Gunzip } from 'fflate'
 
 export type Vec = [number, number, number]
@@ -9,6 +10,12 @@ export interface Item {
   data: any
 }
 export interface Part {
+  editKey?: number
+  hidden?: boolean
+  offset?: Vec
+  velocity?: Vec
+  railAngles?: [number, number]
+  synthetic?: boolean
   id: string
   pos: Vec
   state: Props
@@ -23,11 +30,42 @@ export interface Scene {
   version: number
   parts: Part[]
   regions: number
+  regionBounds?: Map<string, { min: Vec; max: Vec }>
   min: Vec
   max: Vec
   lights?: number
 }
 export const simple = (id: string) => id.replace(/^minecraft:/, '')
+// NBT compounds are unordered. Array order and the bytes of typed tags matter.
+export function sameData(a: any, b: any, types = false): boolean {
+  if (a === b) return true
+  if (
+    !a ||
+    !b ||
+    typeof a !== 'object' ||
+    typeof b !== 'object' ||
+    Array.isArray(a) !== Array.isArray(b)
+  )
+    return false
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (
+      !ArrayBuffer.isView(a) ||
+      !ArrayBuffer.isView(b) ||
+      a.constructor !== b.constructor ||
+      a.byteLength !== b.byteLength
+    )
+      return false
+    const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength),
+      y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength)
+    return x.every((v, i) => v === y[i])
+  }
+  if (types && !sameData(a[tagTypes], b[tagTypes])) return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.hasOwn(b, k) && sameData(a[k], b[k], types))
+  )
+}
 const invalid = (s: string): never => {
   throw Error(s)
 }
@@ -55,7 +93,10 @@ export function inflate(raw: Uint8Array) {
   return bytes
 }
 
-export function parseNBT(bytes: Uint8Array) {
+// Export retains every Java tag type across object spreads. In the viewer
+// we only need hidden type information for comparing original block entities.
+export const tagTypes = Symbol('NBT types')
+export function parseNBT(bytes: Uint8Array, typed = false, tileTypes = false) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
   let p = 0,
     budget = 1500000
@@ -93,7 +134,7 @@ export function parseNBT(bytes: Uint8Array) {
     }
     return out + decoder.decode(bytes.subarray(offset, p))
   }
-  function read(t: number, depth: number): any {
+  function read(t: number, depth: number, tile = false): any {
     if (depth > 64 || --budget < 0) invalid('NBT 嵌套或节点过多')
     switch (t) {
       case 1:
@@ -118,13 +159,19 @@ export function parseNBT(bytes: Uint8Array) {
         const kind = u8(),
           n = int()
         if (n < 0 || n > budget) invalid('NBT 列表长度异常')
-        return Array.from({ length: n }, () => read(kind, depth + 1))
+        const list: any = Array.from({ length: n }, () => read(kind, depth + 1, tile))
+        if (typed) list[tagTypes] = kind
+        else if (tile) Object.defineProperty(list, tagTypes, { value: kind })
+        return list
       }
       case 10: {
         const value = Object.create(null)
+        if (typed) value[tagTypes] = Object.create(null)
+        else if (tile) Object.defineProperty(value, tagTypes, { value: Object.create(null) })
         for (let id = u8(); id; id = u8()) {
           const key = str()
-          value[key] = read(id, depth + 1)
+          value[key] = read(id, depth + 1, tile || (tileTypes && key === 'TileEntities'))
+          if (typed || tile) value[tagTypes][key] = id
         }
         return value
       }
@@ -154,7 +201,8 @@ export function indexAt(data: DataView, bits: number, i: number) {
     word = Math.floor(start / 32)
   const get = (n: number) => data.getUint32((n ^ 1) * 4)
   return (
-    ((get(word) >>> shift) | (shift + bits > 32 ? get(word + 1) << (32 - shift) : 0)) & ((1 << bits) - 1)
+    ((get(word) >>> shift) | (shift + bits > 32 ? get(word + 1) << (32 - shift) : 0)) &
+    ((1 << bits) - 1)
   )
 }
 const vec = (v: any): Vec => [v.x, v.y, v.z]
@@ -183,6 +231,7 @@ export function fromTree(d: any, name: string): Scene {
     regionEntries = Object.entries<any>(d.Regions)
   let volume = 0,
     lights = 0
+  const regionBounds = new Map<string, { min: Vec; max: Vec }>()
   for (const [region, r] of regionEntries) {
     const pos = vec(r.Position),
       size = vec(r.Size)
@@ -194,6 +243,7 @@ export function fromTree(d: any, name: string): Scene {
       min[k] = Math.min(min[k], low[k])
       max[k] = Math.max(max[k], low[k] + Math.abs(size[k]) - 1)
     }
+    regionBounds.set(region, { min: low, max: low.map((n, i) => n + Math.abs(size[i]) - 1) as Vec })
     const pal = r.BlockStatePalette,
       data = r.BlockStates
     volume += X * Y * Z
@@ -223,7 +273,23 @@ export function fromTree(d: any, name: string): Scene {
         continue
       }
       const local: Vec = [i % X, Math.floor(i / (X * Z)), Math.floor(i / X) % Z]
-      const nbt = tiles.get(local.join())
+      let nbt = tiles.get(local.join())
+      // Some pre-1.20.5 exports omit the block entity id as well as the empty
+      // Items list. Infer it only for an exact, position-only vanilla box tag.
+      if (
+        nbt &&
+        Number.isInteger(d.MinecraftDataVersion) &&
+        d.MinecraftDataVersion > 0 &&
+        d.MinecraftDataVersion < 3837 &&
+        /^minecraft:(?:(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_)?shulker_box$/.test(
+          block.Name,
+        ) &&
+        Object.keys(nbt).length === 3 &&
+        nbt.x === local[0] &&
+        nbt.y === local[1] &&
+        nbt.z === local[2]
+      )
+        nbt = { ...nbt, id: 'minecraft:shulker_box' }
       parts.push({
         pos: add(low, local),
         id: block.Name,
@@ -233,7 +299,7 @@ export function fromTree(d: any, name: string): Scene {
         nbt,
         region,
       })
-      if (parts.length > 80000) invalid('当前预览上限为 8 万个非空气方块与实体，请拆分投影')
+      if (parts.length > previewParts) invalid('当前预览上限为 20 万个非空气方块与实体，请拆分投影')
     }
     for (const e of r.Entities ?? []) {
       if (!Array.isArray(e.Pos) || e.Pos.length !== 3 || !e.Pos.every(Number.isFinite)) continue
@@ -247,10 +313,9 @@ export function fromTree(d: any, name: string): Scene {
         items: inventory(e),
         region,
       })
-      if (parts.length > 80000) invalid('投影实体过多')
+      if (parts.length > previewParts) invalid('方块与实体合计超过 20 万，请拆分投影')
     }
   }
-  if (!parts.length) invalid('投影中只有空气')
   return {
     parts,
     name,
@@ -258,12 +323,14 @@ export function fromTree(d: any, name: string): Scene {
     author: typeof d.Metadata?.Author === 'string' ? d.Metadata.Author : '',
     version: Number(d.MinecraftDataVersion ?? 0),
     regions: regionEntries.length,
+    regionBounds,
     min,
     max,
   }
 }
 export function decode(raw: Uint8Array, name: string) {
-  return fromTree(parseNBT(inflate(raw)), name)
+  // A repeated block entity may look identical in JSON while differing in NBT widths.
+  return fromTree(parseNBT(inflate(raw), false, true), name)
 }
 export function textLine(v: any): string {
   if (typeof v === 'string') {
@@ -287,7 +354,8 @@ export function diff(a: Scene, b: Scene) {
   const key = (p: Part) => p.pos.join()
   const sig = (p: Part) =>
     JSON.stringify([p.id, p.state, p.nbt], (_key, v) => {
-      if (v instanceof DataView) return Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
+      if (v instanceof DataView)
+        return Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
       if (v && typeof v === 'object' && !Array.isArray(v) && !ArrayBuffer.isView(v))
         return Object.fromEntries(
           Object.keys(v)

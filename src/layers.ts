@@ -150,6 +150,7 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
   const textures = new Map<string, T.CanvasTexture>()
   const sprites: T.Sprite[] = []
   const texturedDrops = new Set<Part>()
+  const followers = new Map<Part, () => void>()
   let marks = 0
   const sprite = (
     p: Part,
@@ -189,19 +190,56 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
       Math.min(0.17, len * 0.4),
     )
     g.add(arrow)
+    return arrow
   }
+  const blockLayers = f.inventory || f.signal || f.logic || f.power || f.flow || f.machinery
   for (const p of parts) {
+    if (p.kind === 'block' && !blockLayers) continue
     if (!included(p, f)) continue
     const k = simple(p.id),
       s = p.state,
       pos = center(p)
+    const start = g.children.length
+    if (isStorage(p)) {
+      const active = !f.fillId || p.items.some((i) => i.id === f.fillId)
+      if (f.inventory && active) {
+        const key = JSON.stringify([known(p), p.items.map((i) => [i.id, i.count])])
+        sprite(p, pos, key, () => itemCard(p, f.quantities, pack), 0.68, true)
+      }
+      if (f.signal && active) {
+        const signal = measure(p, net.pairs.get(p)).signal
+        sprite(
+          p,
+          pos.clone().addScaledVector(up, f.inventory ? 0.46 : 0.52),
+          'S' + signal,
+          () => label(signal === undefined ? '?' : String(signal), '#6240c6'),
+          0.52,
+          f.inventory,
+        )
+      }
+    }
     if (p.kind === 'entity') {
       const e = p.nbt,
         rot = e.Rotation ?? [0, 0],
         yaw = (-Number(rot[0]) * Math.PI) / 180
-      if (f.motion && e.Motion?.length === 3) {
-        const v = new T.Vector3(...e.Motion)
-        if (v.length() > 0.00001) line(pos, v, Math.min(4, Math.max(0.45, v.length() * 5)), 0xec528c)
+      const velocity = p.velocity ?? e.Motion
+      let arrow: T.ArrowHelper | undefined
+      if (
+        f.motion &&
+        Array.isArray(velocity) &&
+        velocity.length === 3 &&
+        velocity.every(Number.isFinite)
+      ) {
+        const v = new T.Vector3(...velocity)
+        const len = v.length()
+        if (len > 0.00001 || p.velocity)
+          arrow = line(
+            pos,
+            len ? v : new T.Vector3(0, 1, 0),
+            Math.min(4, Math.max(0.45, len * 5)),
+            0xec528c,
+          )
+        if (arrow) arrow.visible = len > 0.00001
       }
       if (f.arrows)
         line(
@@ -210,12 +248,13 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
           0.85,
           0x35cec0,
         )
-      const obj = e.Item?.id ?? (k === 'ender_pearl' || k === 'snowball' ? p.id : null)
+      const throwable = k === 'ender_pearl' || k === 'snowball' || k === 'egg'
+      const obj = e.Item?.id ?? (throwable ? p.id : null)
       if (obj) {
-        const drop = k === 'item' && pack?.icons2d.has(simple(obj))
+        const drop = (k === 'item' || throwable) && pack?.icons2d.has(simple(obj))
         const icon = sprite(
           p,
-          pos.clone().addScaledVector(up, k === 'item' ? 0.16 : 0),
+          pos.clone().addScaledVector(up, k === 'item' ? 0.16 : throwable ? 0.125 : 0),
           'entity:' + obj,
           () => {
             const ctx = card(64, 64)
@@ -258,23 +297,23 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
             true,
           )
         }
-    }
-    if (isStorage(p)) {
-      const active = !f.fillId || p.items.some((i) => i.id === f.fillId)
-      if (f.inventory && active) {
-        const key = JSON.stringify([known(p), p.items.map((i) => [i.id, i.count])])
-        sprite(p, pos, key, () => itemCard(p, f.quantities, pack), 0.68, true)
-      }
-      if (f.signal && active) {
-        const signal = measure(p, net.pairs.get(p)).signal
-        sprite(
-          p,
-          pos.clone().addScaledVector(up, f.inventory ? 0.46 : 0.52),
-          'S' + signal,
-          () => label(signal === undefined ? '?' : String(signal), '#6240c6'),
-          0.52,
-          f.inventory,
-        )
+      if (p.velocity) {
+        const attachments = g.children
+          .slice(start)
+          .map((obj) => ({ obj, offset: obj.position.clone().sub(pos) }))
+        followers.set(p, () => {
+          for (const { obj, offset } of attachments) obj.position.fromArray(p.pos).add(offset)
+          if (arrow) {
+            const v = new T.Vector3(...p.velocity!)
+            const speed = v.length()
+            arrow.visible = speed > 0.00001
+            if (arrow.visible) {
+              const len = Math.min(4, Math.max(0.45, speed * 5))
+              arrow.setDirection(v.normalize())
+              arrow.setLength(len, Math.min(0.2, len * 0.4), Math.min(0.17, len * 0.4))
+            }
+          }
+        })
       }
     }
     const diode = k === 'repeater' || k === 'comparator'
@@ -307,5 +346,5 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
       sprite(p, pos.clone().addScaledVector(up, y - 0.5), bg + text, () => label(text, bg), 0.52)
     }
   }
-  return { sprites, texturedDrops }
+  return { sprites, texturedDrops, followers }
 }

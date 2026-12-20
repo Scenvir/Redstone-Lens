@@ -1,6 +1,13 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 mkdirSync('dist', { recursive: true })
+const worker = await build({
+  entryPoints: ['src/sim-worker.ts'],
+  bundle: true,
+  minify: true,
+  write: false,
+  target: 'es2022',
+})
 const r = await build({
   entryPoints: ['src/app.tsx'],
   bundle: true,
@@ -8,7 +15,10 @@ const r = await build({
   write: false,
   target: 'es2022',
   legalComments: 'inline',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: {
+    'process.env.NODE_ENV': '"production"',
+    __SIM_WORKER__: JSON.stringify(worker.outputFiles[0].text),
+  },
 })
 const css = readFileSync('src/style.css', 'utf8')
 const notices = ['three', 'react', 'react-dom', 'scheduler', 'fflate']

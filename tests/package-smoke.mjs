@@ -1,0 +1,82 @@
+// Load the actual ZIP in an offline browser, including its embedded worker.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { unzipSync } from 'fflate'
+import { chromium } from 'playwright-core'
+import { lensVersion, decodeRecording } from '../src/recording.ts'
+
+const bundle = 'Redstone-Lens-' + lensVersion
+const zip = readFileSync('dist/' + bundle + '.zip')
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const files = unzipSync(zip)
+const html = files['Redstone-Lens.html']
+assert.deepEqual(
+  readFileSync('dist/' + bundle + '.sha256', 'utf8')
+    .trim()
+    .split('\n'),
+  [sha256(zip) + '  ' + bundle + '.zip', sha256(html) + '  Redstone-Lens.html'],
+)
+assert.equal(sha256(html), sha256(readFileSync('dist/Redstone-Lens.html')))
+const report = JSON.parse(readFileSync('test-output/acceptance-' + lensVersion + '.json'))
+assert.equal(sha256(html), report.sha256)
+const folder = 'test-output/package-' + lensVersion
+mkdirSync(folder, { recursive: true })
+const path = folder + '/Redstone-Lens.html'
+writeFileSync(path, html)
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
+  args: process.env.LENS_GPU ? [] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, offline: true })
+  const errors = []
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url())) errors.push(r.url())
+  })
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text())
+  })
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const load = async (name) => {
+    await page
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles({
+        name,
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from(files[name]),
+      })
+    await page.locator('.overlay').waitFor({ state: 'hidden' })
+    assert.deepEqual(await page.locator('[role=alert]').allTextContents(), [])
+  }
+  await page.goto(pathToFileURL(path).href)
+  await load('Regions-' + lensVersion + '.litematic')
+  await click('图层')
+  await click('突出显示')
+  assert.equal(await page.getByLabel('其他分区不透明度').inputValue(), '24')
+  await click('显示全部分区')
+  const replays = Object.keys(files).filter((name) => name.endsWith('.lens'))
+  assert.equal(replays.length, 5)
+  for (const name of replays) {
+    const { record, version } = await decodeRecording(files[name])
+    assert.equal(version, lensVersion)
+    await load(name)
+    await page.waitForFunction(
+      (tick) =>
+        document.querySelector('[data-clock]')?.textContent === tick + ' gt' &&
+        document.querySelector('.transport .timeRow span')?.textContent.includes('已暂停'),
+      record.tick,
+    )
+    assert.deepEqual(await page.locator('.transport .simWarning').allTextContents(), [])
+    await click('退出模拟')
+    await page.locator('[data-clock]').waitFor({ state: 'hidden' })
+    console.log('PASS', name, record.tick, 'gt')
+  }
+  assert.deepEqual(errors, [])
+  console.log('PASS offline ZIP, region focus, all replays', sha256(zip))
+} finally {
+  await browser.close()
+}

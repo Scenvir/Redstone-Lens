@@ -1,5 +1,5 @@
 import type { Part, Scene, Props, Vec } from './litematic'
-import { inventory } from './litematic'
+import { inventory } from './litematic.ts'
 
 // Original, in-memory exhibit. No downloaded world or resource pack required.
 export function demo(): Scene {

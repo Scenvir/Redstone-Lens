@@ -3,6 +3,7 @@ dist/
 test-output/
 *.jar
 *.litematic
+*.lens
 *.zip
 .env*
 *.log
@@ -12,3 +13,5 @@ test-output/
 !docs/inventory.png
 *.webm
 .DS_Store
+# Archived local candidate manuals and verification runs
+docs/RC-*.md

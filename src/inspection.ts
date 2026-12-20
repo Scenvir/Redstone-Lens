@@ -28,14 +28,27 @@ export const faceName: Record<string, string> = {
 export function output(p: Part) {
   const k = simple(p.id),
     f = p.state.facing
+  if (k === 'crafter') return p.state.orientation?.split('_')[0] ?? 'north'
   return ['repeater', 'comparator', 'observer'].includes(k) ? opposite[f] : f
 }
-export const known = (p: Part) => Array.isArray(p.nbt?.Items) || Array.isArray(p.nbt?.items)
+// Vanilla omits the empty Items list for shulker block entities. Recognize
+// only the minimal, typed block entity, never a missing tag or a loot table.
+export const known = (p: Part) =>
+  Array.isArray(p.nbt?.Items) ||
+  Array.isArray(p.nbt?.items) ||
+  (p.kind === 'block' &&
+    /^minecraft:(?:[a-z_]+_)?shulker_box$/.test(p.id) &&
+    p.nbt?.id === 'minecraft:shulker_box' &&
+    ['x', 'y', 'z'].every((k) => Number.isInteger(p.nbt[k])) &&
+    Object.keys(p.nbt).every((k) => ['id', 'x', 'y', 'z'].includes(k)) &&
+    !p.items.length)
 export function nested(it: Item) {
   const modern = it.data.components?.['minecraft:container']
   if (Array.isArray(modern))
     return inventory({ Items: modern.map((v: any) => ({ ...v.item, Slot: v.slot })) })
-  return inventory(it.data.tag?.BlockEntityTag ?? it.data.components?.['minecraft:block_entity_data'])
+  return inventory(
+    it.data.tag?.BlockEntityTag ?? it.data.components?.['minecraft:block_entity_data'],
+  )
 }
 export function capacity(it: Item) {
   const size = Number(it.data.components?.['minecraft:max_stack_size'])
@@ -67,7 +80,8 @@ export function slotCount(k: string) {
 export function measure(p: Part, other?: Part) {
   const k = simple(p.id),
     double = ['chest', 'trapped_chest'].includes(k) && ['left', 'right'].includes(p.state.type)
-  const pair = double && other ? (p.state.type === 'right' ? [other, p] : [p, other]) : [p]
+  // Java's double container starts with ChestType.RIGHT, whichever side was picked.
+  const pair = double && other ? (p.state.type === 'left' ? [other, p] : [p, other]) : [p]
   const complete = pair.every(known) && (!double || pair.length === 2)
   const items = pair.flatMap((b, i) => b.items.map((t) => ({ ...t, slot: t.slot + i * 27 })))
   const size = pair.length * slotCount(k)
@@ -137,6 +151,7 @@ export function network(parts: Part[]) {
     }
     if ((k === 'hopper' || k === 'dropper') && directions[s.facing])
       link(p, neighbour(p, directions[s.facing]))
+    if (k === 'crafter' && directions[output(p)]) link(p, neighbour(p, directions[output(p)]))
     if (k === 'hopper') {
       const source = neighbour(p, directions.up)
       if (source && isStorage(source)) link(source, p)

@@ -10,11 +10,120 @@ import {
   routes,
   capacity,
 } from './inspection'
+import { defaultTransparency, glassTransparency } from './surfaces'
 import type { Filters } from './mesh'
 import { xyzText } from './models'
+import { chunk, worldPos } from './placement'
+import { dustCenters } from './ticks'
 type Change = (patch: Partial<Filters>) => void
 type Describe = { label: (id: string) => string; glyph: (id: string) => ReactNode }
 const axes = ['X', 'Y', 'Z']
+const faces = ['东', '西', '南', '北', '上', '下', '自身']
+
+export function Coordinates({ p, origin }: { p: Part; origin: Vec }) {
+  const pos = worldPos(p.pos, origin)
+  return (
+    <dl>
+      <dt>投影 XYZ</dt>
+      <dd>{xyzText(p.pos)}</dd>
+      <dt>世界 XYZ</dt>
+      <dd data-world>{xyzText(pos)}</dd>
+      <dt>区块 XZ</dt>
+      <dd data-chunk>
+        {chunk(pos[0])}, {chunk(pos[2])}
+      </dd>
+      <dt>区域</dt>
+      <dd>{p.region}</dd>
+      {p.id === 'minecraft:redstone_wire' && (
+        <>
+          <dt title="信号强度变化时，依次以这些位置为中心通知六面">更新中心</dt>
+          <dd data-centers>
+            {dustCenters(p.pos, origin)
+              .map((i) => faces[i])
+              .join(' → ')}
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+export function WorldOrigin({
+  origin,
+  active,
+  apply,
+}: {
+  origin: Vec
+  active: boolean
+  apply: (origin: Vec) => void
+}) {
+  const [draft, setDraft] = useState(origin.map(String))
+  useEffect(() => setDraft(origin.map(String)), [origin])
+  const next = draft.map(Number) as Vec
+  const valid = draft.every(
+    (v, i) =>
+      v !== '' && Number.isInteger(next[i]) && next[i] >= -2147483648 && next[i] <= 2147483647,
+  )
+  const changed = next.some((v, i) => origin[i] !== v)
+  const fields = (
+    <div className="originFields">
+      <div className="originAxes">
+        {axes.map((axis, i) => (
+          <label key={axis}>
+            {axis}
+            <input
+              type="number"
+              step="1"
+              aria-label={'世界原点 ' + axis}
+              value={draft[i]}
+              onChange={(e) => {
+                const values = draft.slice()
+                values[i] = e.target.value
+                setDraft(values)
+              }}
+              onBlur={() => {
+                if (active) return
+                if (valid && changed) apply(next)
+                else setDraft(origin.map(String))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  setDraft(origin.map(String))
+                } else if (e.key === 'Enter' && !active) e.currentTarget.blur()
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      {!valid && <p className="simWarning">请填写三个有效的 32 位整数。</p>}
+      <div className="originActions">
+        <button onClick={() => (active ? setDraft(['0', '0', '0']) : apply([0, 0, 0]))}>
+          原点归零
+        </button>
+        {active && (
+          <button className="primary" disabled={!valid || !changed} onClick={() => apply(next)}>
+            应用并重置模拟
+          </button>
+        )}
+      </div>
+      <p>填写投影原点在世界中的坐标。区块线和红石粉更新顺序会随之改变，探针仍使用投影坐标。</p>
+    </div>
+  )
+  return active ? (
+    <details className="placement">
+      <summary>世界原点 · {xyzText(origin)}</summary>
+      {fields}
+    </details>
+  ) : (
+    <>
+      <h3>
+        世界原点 <small>XYZ</small>
+      </h3>
+      {fields}
+    </>
+  )
+}
+
 export function atLayer(f: Filters, k: 'lo' | 'hi', value: number, single = f.single) {
   const a = f.axis,
     lo = [...f.lo] as Vec,
@@ -65,7 +174,17 @@ function Num({
     />
   )
 }
-export function Slices({ f, patch, data, sel }: { f: Filters; patch: Change; data: Scene; sel?: Part }) {
+export function Slices({
+  f,
+  patch,
+  data,
+  sel,
+}: {
+  f: Filters
+  patch: Change
+  data: Scene
+  sel?: Part
+}) {
   const a = f.axis,
     min = data.min[a],
     max = data.max[a]
@@ -79,7 +198,8 @@ export function Slices({ f, patch, data, sel }: { f: Filters; patch: Change; dat
         return
       e.preventDefault()
       const n =
-        (f.single ? f.lo[a] : e.key === 'ArrowUp' ? f.hi[a] : f.lo[a]) + (e.key === 'ArrowUp' ? 1 : -1)
+        (f.single ? f.lo[a] : e.key === 'ArrowUp' ? f.hi[a] : f.lo[a]) +
+        (e.key === 'ArrowUp' ? 1 : -1)
       patch(atLayer(f, 'lo', Math.min(max, Math.max(min, n)), true))
     }
     window.addEventListener('keydown', key)
@@ -147,6 +267,49 @@ export function Slices({ f, patch, data, sel }: { f: Filters; patch: Change; dat
     </div>
   )
 }
+export function GlassControl({ change }: { change: (value: number) => void }) {
+  const [percent, setPercent] = useState(() => glassTransparency())
+  const set = (value: number) => {
+    setPercent(value)
+    change(value)
+  }
+  return (
+    <>
+      <h3>玻璃显示</h3>
+      <label className="strength glassStrength">
+        玻璃透明度
+        <input
+          type="range"
+          aria-label="玻璃透明度"
+          min={0}
+          max={100}
+          value={percent}
+          aria-valuetext={percent + '%'}
+          onChange={(e) => set(+e.target.value)}
+        />
+        <output>{percent}%</output>
+      </label>
+      <div className="glassInfo">
+        <span>
+          {percent === 100
+            ? '玻璃已隐藏，可点选后方部件。'
+            : percent === 0
+              ? '保留材质原有的透明区域。'
+              : '数值越高，越容易看清后方部件。'}
+        </span>
+        <button
+          type="button"
+          aria-label="恢复默认玻璃透明度"
+          disabled={percent === defaultTransparency}
+          onClick={() => set(defaultTransparency)}
+        >
+          默认
+        </button>
+      </div>
+    </>
+  )
+}
+
 export function Tools({
   f,
   patch,
@@ -203,7 +366,10 @@ export function Tools({
           max={65}
           value={Math.round(f.opacity * 100)}
           onChange={(e) =>
-            patch({ opacity: +e.target.value / 100, ...(!f.xray && !f.path ? { inventory: true } : {}) })
+            patch({
+              opacity: +e.target.value / 100,
+              ...(!f.xray && !f.path ? { inventory: true } : {}),
+            })
           }
         />
         {Math.round(f.opacity * 100)}%
@@ -262,7 +428,10 @@ export function Store({
   select: (p: Part, focus: boolean) => void
 }) {
   const [slot, setSlot] = useState<number>()
-  const { items, size, double, linked, disabled, signal, fill, complete } = measure(p, net.pairs.get(p))
+  const { items, size, double, linked, disabled, signal, fill, complete } = measure(
+    p,
+    net.pairs.get(p),
+  )
   const item = items.find((i) => i.slot === slot),
     k = simple(p.id)
   const columns = size === 9 ? 3 : Math.min(9, size)
@@ -289,7 +458,9 @@ export function Store({
         <b>{complete ? items.reduce((n, i) => n + i.count, 0) + ' 件' : '未完整记录'}</b>
       </h3>
       {!complete && (
-        <p>{double && !linked ? '大箱子缺少另一半。' : '投影未记录完整库存。'}无法确认空槽或信号。</p>
+        <p>
+          {double && !linked ? '大箱子缺少另一半。' : '投影未记录完整库存。'}无法确认空槽或信号。
+        </p>
       )}
       <div
         className={'slots ' + (isFurnace ? 'furnace' : '')}
@@ -380,7 +551,9 @@ export function Details({ p, label, glyph }: Describe & { p: Part }) {
     n = p.nbt
   if (p.kind === 'block') {
     if (!p.state.facing) return null
-    const isOut = ['repeater', 'comparator', 'observer', 'hopper', 'dropper', 'dispenser'].includes(k)
+    const isOut = ['repeater', 'comparator', 'observer', 'hopper', 'dropper', 'dispenser'].includes(
+      k,
+    )
     return (
       <dl>
         <dt>{isOut ? '输出方向' : '朝向'}</dt>
@@ -390,8 +563,14 @@ export function Details({ p, label, glyph }: Describe & { p: Part }) {
   }
   const yes = (v: unknown) => (v ? '是' : '否')
   const props: Record<string, string> = {
-    '偏航 / 俯仰': (n.Rotation ?? []).map((v: number) => v.toFixed(1) + '°').join(' / ') || '未记录',
-    '速度 XYZ': n.Motion ? xyzText(n.Motion) : '未记录',
+    '偏航 / 俯仰':
+      Array.isArray(n.Rotation) && n.Rotation.length === 2 && n.Rotation.every(Number.isFinite)
+        ? n.Rotation.map((v: number) => v.toFixed(1) + '°').join(' / ')
+        : '未记录',
+    [p.velocity ? '原始速度 XYZ' : '速度 XYZ']:
+      Array.isArray(n.Motion) && n.Motion.length === 3 && n.Motion.every(Number.isFinite)
+        ? xyzText(n.Motion)
+        : '未记录',
     受重力影响: yes(!n.NoGravity),
     隐形: yes(n.Invisible),
   }

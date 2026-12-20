@@ -1,13 +1,17 @@
 {
   "name": "redstone-lens",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "tsc && node build.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "smoke": "node tests/smoke.mjs"
+    "smoke": "node tests/smoke.mjs",
+    "accept": "node tests/candidate.mjs",
+    "stability": "node tests/stability.mjs",
+    "package:candidate": "node tests/package-candidate.mjs",
+    "package:release": "node tests/package-candidate.mjs && node tests/package-smoke.mjs"
   },
   "dependencies": {
     "fflate": "0.8.2",

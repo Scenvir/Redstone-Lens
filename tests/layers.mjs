@@ -37,18 +37,26 @@ try {
   await idle()
   const canvas = page.locator('canvas'),
     box = await canvas.boundingBox()
-  const photo = () => canvas.screenshot({ animations: 'disabled' })
+  // Compare the actual WebGL image. Clicking the canvas can change the
+  // browser focus ring and DOM controls without changing the camera.
+  const photo = () => canvas.evaluate((c) => c.toDataURL())
   async function drag(button) {
     await page.mouse.move(box.x + 305, box.y + 160)
     await page.mouse.down({ button })
     await page.mouse.move(box.x + 406, box.y + 240, { steps: 6 })
     await page.mouse.up({ button })
   }
+  // Finish the initial WebGL draw before comparing the canvas pixels.
+  await canvas.evaluate(async (c) => {
+    const gl = c.getContext('webgl2')
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  })
   const a = await photo()
   await drag('right')
-  assert((await photo()).equals(a))
+  assert.ok((await photo()) === a, 'Right drag moved the scene')
   await drag('middle')
-  assert(!(await photo()).equals(a))
+  assert.ok((await photo()) !== a, 'Middle drag did not pan')
   await click('重置视角')
   const value = (name) => page.locator('[aria-label="' + name + '数值"]')
   const set = async (k, n) => {
@@ -67,6 +75,8 @@ try {
   await click('单层')
   await page.locator('.hint').click()
   await page.keyboard.press('ArrowUp')
+  // The numeric editor synchronizes its draft in an effect after the layer changes.
+  await page.waitForFunction(() => document.querySelector('[aria-label="下限数值"]').value === '2')
   assert.equal(await value('下限').inputValue(), '2')
   await click('全部')
   assert.equal(await value('上限').inputValue(), '3')
@@ -127,7 +137,9 @@ try {
     name: 'test.zip',
     mimeType: 'application/zip',
     buffer: Buffer.from(
-      zipSync({ 'assets/minecraft/lang/zh_cn.json': strToU8('{"block.minecraft.dropper":"测试叠加"}') }),
+      zipSync({
+        'assets/minecraft/lang/zh_cn.json': strToU8('{"block.minecraft.dropper":"测试叠加"}'),
+      }),
     ),
   })
   await idle()
@@ -195,7 +207,11 @@ try {
   const { ink, other, x, y } = await pixels()
   assert(ink > 0 && other === 0, 'textured drop must have no cube behind it')
   await page.mouse.click(x + 16, y)
-  assert.equal(await page.locator('article code').count(), 0, 'transparent border should not select')
+  assert.equal(
+    await page.locator('article code').count(),
+    0,
+    'transparent border should not select',
+  )
   await page.mouse.click(x, y)
   assert.equal(await page.locator('article code').first().innerText(), 'minecraft:item')
   await page.keyboard.press('Escape')
@@ -206,6 +222,38 @@ try {
   await page.waitForTimeout(180)
   const small = await pixels()
   assert(small.ink > 0 && small.ink < ink, 'a distant item must survive label culling')
+  // Update the same sprite at runtime, including slice exits and reset.
+  await click('模拟')
+  await click('模拟当前投影')
+  await idle()
+  await click('实体')
+  await page.locator('article .row').last().click()
+  await page.getByLabel('X 速度').fill('0.25')
+  await click('设置速度')
+  await page.locator('[data-body-state="air"]').waitFor()
+  await page.keyboard.press('Escape')
+  await click('正视')
+  const tick = (n) =>
+    page.waitForFunction(
+      (n) => document.querySelector('[data-clock]')?.textContent === n + ' gt',
+      n,
+    )
+  const origin = await pixels()
+  assert(origin.ink > 0 && origin.other === 0)
+  await click('+1 gt')
+  await tick(1)
+  const moved = await pixels()
+  assert(
+    moved.x > origin.x + 1 && moved.ink > 0 && moved.other === 0,
+    'only the moving sprite should be visible',
+  )
+  await click('+2 gt')
+  await tick(3)
+  assert.equal((await pixels()).ink, 0, 'a drop leaving the selected X slice must disappear')
+  await click('重置')
+  await tick(0)
+  assert.deepEqual(await pixels(), origin, 'reset must restore the same sprite in the slice')
+  await click('退出模拟')
   await page.locator('.tools [title="显示实体"]').click()
   const hidden = await pixels()
   assert.equal(hidden.ink + hidden.other, 0)

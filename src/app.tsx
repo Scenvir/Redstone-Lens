@@ -1,12 +1,33 @@
+import { RegionView } from './region-view'
+import { regionLayers, type RegionFocus } from './region-model'
 import { useEffect, useRef, useState, useMemo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { assess, rules, type ThrowChoice } from './compatibility'
+import {
+  encodeRecording,
+  decodeRecording,
+  lensVersion,
+  recordLimit,
+  type Recording,
+} from './recording'
+import { Editor } from './editor'
+import { NewProject } from './new-project'
+import { useDraftSafety, WorkspaceHelp } from './draft-safety'
+import { createSchematic, exportSchematic, fileStem, type Blank } from './schematic'
+import { applyDraft, editDelta, type Draft } from './editing'
 import { demo } from './demo'
+import { Session, LiveInspector, LiveRows, SimulationPanel, Transport } from './playback'
+import { Scope, DebugPanel, Pins } from './scope'
+import { requireSimulationSize } from './limits'
+import { sensitivities, speeds, typing, type Flight } from './flight'
+import { Metrics } from './metrics'
 import { Stage, download } from './stage'
-import { Pack } from './assets'
+import { worldChunk } from './placement'
+import { iconRegion, Pack } from './assets'
 import { csvId, decode, simple, diff, signLines, type Scene, type Part } from './litematic'
 import { names, isStorage, color, xyzText } from './models'
 import { network, known } from './inspection'
-import { Slices, Tools, Store, Details } from './panels'
+import { GlassControl, Slices, Tools, Store, Details, WorldOrigin, Coordinates } from './panels'
 import {
   emptyLibrary,
   readLibrary,
@@ -16,7 +37,7 @@ import {
   restore,
   type RecordInfo,
 } from './library'
-import { changes, included, type Filters } from './mesh'
+import { changes, included, FaceLimitError, type Filters } from './mesh'
 
 const icons = {
   cube: 'M12 2 2 7.5v9L12 22l10-5.5v-9L12 2Zm0 20V12L2 7.5M12 12l10-4.5',
@@ -96,9 +117,10 @@ const defaults = (s: Scene): Filters => ({
   entities: true,
   boxes: false,
   grid: false,
+  origin: [0, 0, 0],
 })
 const example = demo()
-const tabs = ['检查', '材料', '实体', '对比', '图层']
+const tabs = ['检查', '材料', '实体', '对比', '图层', '模拟']
 const count = (p: Part) => p.items.reduce((a, b) => a + b.count, 0)
 function totals(ids: [string, number][]) {
   const m = new Map<string, number>()
@@ -119,10 +141,48 @@ function App() {
     stage = useRef<Stage | null>(null)
   const fileInput = useRef<HTMLInputElement>(null),
     jarInput = useRef<HTMLInputElement>(null),
+    overlayInput = useRef<HTMLInputElement>(null),
     cmpInput = useRef<HTMLInputElement>(null)
-  const [data, setData] = useState(example),
+  const [source, setData] = useState(example),
     [f, setF] = useState(defaults(example)),
     [pack, setPack] = useState<Pack>()
+  const [editing, setEditing] = useState(false)
+  const [regionFocus, setRegionFocus] = useState<RegionFocus>()
+  const [creating, setCreating] = useState(false)
+  const [help, showHelp] = useState(false)
+  const [editFile, setEditFile] = useState(0)
+  const [draft, setDraft] = useState<Draft>({ base: example, past: [], future: [] })
+  const [run, setRun] = useState<Session>()
+  const originalFile = useRef<Uint8Array | undefined>(undefined)
+  const [opening, setOpening] = useState<AbortController>()
+  const [throwChoice, setThrowChoice] = useState<ThrowChoice>('auto')
+  const { label: versionName, legacyThrow, fixedHitMargin } = rules(source.version, throwChoice)
+  const [physics, setPhysics] = useState(true)
+  const [transport, setTransport] = useState(true)
+  const [daylight, setDaylight] = useState(false)
+  const [refreshOnLoad, setRefreshOnLoad] = useState(false)
+  const [scopeOpen, setScopeOpen] = useState(false)
+  function openScope() {
+    setScopeOpen(true)
+    setTab(3)
+    document.querySelector('article')?.scrollTo(0, 0)
+  }
+  function openLog() {
+    openScope()
+    requestAnimationFrame(() => {
+      const article = document.querySelector('article')
+      const target =
+        article?.querySelector('.updateRow[data-stop=true]') ??
+        article?.querySelector('.updateHeading')
+      if (!article || !target) return
+      const y = target.getBoundingClientRect().top - article.getBoundingClientRect().top
+      article.scrollTop += Math.max(0, y - Math.max(0, article.clientHeight - 185))
+    })
+  }
+  const data = run?.scene ?? source
+  const large = source.parts.length > 80_000
+  const savedFilters = useRef<Filters | undefined>(undefined)
+  useEffect(() => () => run?.close(), [run])
   const [sel, setSel] = useState<Part>(),
     [tab, setTab] = useState(0)
   const [other, setOther] = useState<Scene>(),
@@ -135,19 +195,53 @@ function App() {
     [view, changeView] = useState('iso')
   const [lib, setLib] = useState(emptyLibrary),
     [manager, manage] = useState(false)
+  const [flight, setFlight] = useState<Flight['status']>()
+  const [metrics, setMetrics] = useState(false)
+  const flying = !!flight?.active
+  const blocked = creating || help || !!busy || manager || exportOpen || drag
   const [cacheOK, cacheAvailable] = useState(true)
   const [rememberNext, setRememberNext] = useState(false)
-  const [overlay, setOverlay] = useState(false)
   const [basePack, setBasePack] = useState<Pack>()
   const [notice, note] = useState('')
-  const net = useMemo(() => network(data.parts), [data])
+  const [recordVersion, setRecordVersion] = useState<string>()
+  const safety = useDraftSafety(draft, () =>
+    encodeRecording(source.name, originalFile.current, editRecord()),
+  )
+  function openHelp() {
+    menu(false)
+    run?.pause()
+    showHelp(true)
+  }
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (blocked || e.defaultPrevented || e.isComposing || e.altKey) return
+      if (e.code === 'F1') {
+        e.preventDefault()
+        if (!e.repeat) openHelp()
+      } else if (e.code === 'KeyS' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.preventDefault()
+        if (!e.repeat && !stage.current?.flight.aiming) saveRecording()
+      }
+    }
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  })
+  const net = useMemo(
+    () => run?.net ?? network(editing && !f.signal ? [] : data.parts),
+    [data, run, editing, f.signal],
+  )
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (stage.current?.flight.active) {
+          manage(false)
+          menu(false)
+          return
+        }
         manage(false)
         menu(false)
-        select()
+        pickPart.current()
         setError('')
         patch({ path: undefined })
       }
@@ -177,7 +271,7 @@ function App() {
   async function chooseSaved(entry: RecordInfo) {
     await action('正在加载本机材质…', async () => {
       const next = await restore(entry)
-      await next.prepare(data.parts.concat(other?.parts ?? []))
+      await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
       setLib(await saveLibrary({ ...lib, selected: entry.key }))
       setPack(next)
       setBasePack(next)
@@ -195,13 +289,42 @@ function App() {
       }
   }
   const last = useRef<Scene | null>(null)
-  const blocks = useMemo(() => data.parts.filter((p) => p.kind === 'block'), [data])
-  const entities = useMemo(() => data.parts.filter((p) => p.kind === 'entity'), [data])
-  const stores = useMemo(() => data.parts.filter(isStorage), [data])
-  const goods = useMemo(
-    () => totals(stores.flatMap((p) => p.items.map((i) => [i.id, i.count] as [string, number]))),
-    [stores],
+  const statsNeeded = !editing || exportOpen
+  const blocks = useMemo(
+    () => (statsNeeded ? data.parts.filter((p) => p.kind === 'block' && !p.synthetic) : []),
+    [data, statsNeeded],
   )
+  const entities = useMemo(
+    () => (statsNeeded ? data.parts.filter((p) => p.kind === 'entity' && !p.synthetic) : []),
+    [data, statsNeeded],
+  )
+  const stores = useMemo(
+    () => (statsNeeded ? data.parts.filter(isStorage) : []),
+    [data, statsNeeded],
+  )
+  const hasOutput = stores.some(
+    (p) => ['dropper', 'dispenser'].includes(simple(p.id)) || p.id.endsWith('shulker_box'),
+  )
+  const hasTransport =
+    hasOutput ||
+    stores.some((p) =>
+      ['hopper', 'furnace', 'hopper_minecart', 'chest_minecart'].includes(simple(p.id)),
+    )
+  const initialParts = run?.sourceParts ?? source.parts
+  const assessment = useMemo(
+    () => (editing ? undefined : assess(initialParts, physics, transport)),
+    [initialParts, physics, transport, editing],
+  )
+  const hasTnt = useMemo(() => blocks.some((p) => p.id === 'minecraft:tnt'), [blocks])
+  const hasDetector = useMemo(
+    () => source.parts.some((p) => p.id === 'minecraft:daylight_detector'),
+    [source],
+  )
+  function goods() {
+    return totals(stores.flatMap((p) => p.items.map((i) => [i.id, i.count] as [string, number])))
+  }
+  const live = (render: () => React.ReactNode) =>
+    run ? <LiveRows run={run}>{render}</LiveRows> : render()
   const materials = useMemo(() => {
     const pairs = blocks.map((p) => [p.id, 1] as [string, number])
     if (data.lights) pairs.push(['minecraft:light', data.lights])
@@ -218,8 +341,23 @@ function App() {
           },
     [data, other],
   )
-  const display = f.changes ? extent : data
-  const comparison = useMemo(() => (other ? diff(data, other) : null), [data, other])
+  // Region isolation is a temporary viewer filter. Editing, comparison,
+  // simulation, statistics and both save paths always use the full source.
+  const showRegion = !run && !editing && tab === 4 && !f.changes
+  useEffect(() => {
+    if (!showRegion) setRegionFocus(undefined)
+  }, [showRegion])
+  useEffect(() => setRegionFocus(undefined), [editFile])
+  const canvasScene = f.changes ? extent : data
+  const layers = useMemo(
+    () => (showRegion && regionFocus ? regionLayers(data, regionFocus) : undefined),
+    [data, showRegion, regionFocus],
+  )
+  const display = layers?.display ?? canvasScene
+  const comparison = useMemo(
+    () => (other && !run && !editing ? diff(data, other) : null),
+    [data, other, run, editing],
+  )
   const label = (id: string) =>
     pack?.lang['block.' + id.replace(':', '.')] ??
     pack?.lang['item.' + id.replace(':', '.')] ??
@@ -227,8 +365,23 @@ function App() {
     (Object.hasOwn(names, simple(id)) ? names[simple(id)] : simple(id))
   const glyph = (id: string) => {
     const url = pack?.icon(id)
+    const path = pack?.iconPath(id)
+    const rect = iconRegion(path)
+    if (url && rect) {
+      const [x, y, w, h] = rect
+      return (
+        <span
+          className="item"
+          style={{
+            backgroundImage: 'url(' + url + ')',
+            backgroundSize: 100 / w + '% ' + 100 / h + '%',
+            backgroundPosition: (100 * x) / (1 - w) + '% ' + (100 * y) / (1 - h) + '%',
+          }}
+        />
+      )
+    }
     return url ? (
-      <img className="item" src={url} alt="" />
+      <img className="item" data-texture={path} data-icon={simple(id)} src={url} alt="" />
     ) : (
       <span
         className="chip"
@@ -237,7 +390,19 @@ function App() {
     )
   }
   const patch = (d: Partial<Filters>) => setF((prev) => ({ ...prev, ...d }))
+  const placement = (
+    <WorldOrigin
+      origin={f.origin}
+      active={!!run}
+      apply={(origin) => {
+        run?.reset(origin)
+        patch({ origin })
+      }}
+    />
+  )
   const select = (p?: Part, focus = false) => {
+    if (run && p) run.map.select(worldChunk(p.pos, run.origin), undefined, true)
+    if (!p) run?.map.clearSelection()
     setF((prev) => (prev.path ? { ...prev, path: undefined } : prev))
     document.querySelector('article')?.scrollTo(0, 0)
     setSel(p)
@@ -245,22 +410,48 @@ function App() {
     setTab(0)
     search('')
     if (p && focus) {
-      setF((prev) => ({
-        ...prev,
-        lo: prev.lo.map((n, i) => Math.min(n, Math.floor(p.pos[i]))) as Filters['lo'],
-        hi: prev.hi.map((n, i) => Math.max(n, Math.floor(p.pos[i]))) as Filters['hi'],
-        single: false,
-        invisible: p.nbt?.Invisible ? true : prev.invisible,
-        fillId: p.items.some((t) => t.id === prev.fillId) ? prev.fillId : '',
-        entities: prev.entities || p.kind === 'entity',
-        changes: prev.changes?.has(p) ? prev.changes : undefined,
-      }))
+      setF((prev) => {
+        // Focusing an already visible block must not rebuild the whole projection.
+        if (
+          p.kind === 'block' &&
+          included(p, prev) &&
+          !prev.single &&
+          !prev.fillId &&
+          !prev.changes &&
+          !p.nbt?.Invisible
+        )
+          return prev
+        return {
+          ...prev,
+          lo: prev.lo.map((n, i) => Math.min(n, Math.floor(p.pos[i]))) as Filters['lo'],
+          hi: prev.hi.map((n, i) => Math.max(n, Math.floor(p.pos[i]))) as Filters['hi'],
+          single: false,
+          invisible: p.nbt?.Invisible ? true : prev.invisible,
+          fillId: p.items.some((t) => t.id === prev.fillId) ? prev.fillId : '',
+          entities: prev.entities || p.kind === 'entity',
+          changes: prev.changes?.has(p) ? prev.changes : undefined,
+        }
+      })
       stage.current?.mark(p, true)
     }
   }
+  // Stage lives across sessions. Keep picking bound to the active projection.
+  const pickPart = useRef(select)
+  pickPart.current = (p, focus) => {
+    // The dimmed surroundings are only a visual reference. Clicking empty
+    // space there must not unexpectedly switch tabs and end the inspection.
+    if (!p && showRegion && regionFocus) return
+    if (run?.map.visible && !focus) {
+      if (p) run.map.select(worldChunk(p.pos, run.origin), undefined, true)
+      else run.map.clearSelection()
+      setSel(p)
+      return
+    }
+    select(p, focus)
+  }
   useEffect(() => {
     try {
-      stage.current = new Stage(node.current!, select)
+      stage.current = new Stage(node.current!, (p, focus) => pickPart.current(p, focus), setFlight)
     } catch {
       setError('无法启动 WebGL 2，请在 Chrome 或 Edge 中启用图形加速后重新打开。')
     }
@@ -269,22 +460,75 @@ function App() {
   useEffect(() => {
     const s = stage.current
     if (!s) return
+    s.flight.blocked = blocked
+    if (blocked) s.flight.release()
+    s.flight.editing = editing
+    if (s.flight.active) s.flight.invalidate()
+    const shortcut = (e: KeyboardEvent) => {
+      if (
+        blocked ||
+        typing(e.target) ||
+        e.repeat ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.isComposing
+      )
+        return
+      if (e.code === 'KeyF') {
+        e.preventDefault()
+        s.toggleFlight()
+      }
+      if (e.code === 'F3') {
+        e.preventDefault()
+        setMetrics((value) => !value)
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [blocked, editing])
+  useEffect(() => {
+    stage.current?.bindMap(run?.map)
+  }, [run])
+  useEffect(() => {
+    const s = stage.current
+    if (!s) return
+    s.interact = run ? (p) => run.use(p) : undefined
     try {
-      setFallback(s.update(display, f, net, pack, last.current !== display))
-      last.current = display
+      setFallback(
+        s.update(
+          display,
+          f,
+          net,
+          pack,
+          last.current !== canvasScene && (!editing || !last.current),
+          !!run,
+          layers?.background,
+          canvasScene,
+        ),
+      )
+      last.current = canvasScene
       s.mark(sel && included(sel, f) ? sel : undefined)
     } catch (e) {
       s.resetScene()
       setFallback(0)
-      setError(String(e))
+      if (layers?.background && e instanceof FaceLimitError) {
+        setRegionFocus((current) => current && { ...current, mode: 'only' })
+        setError('含其他分区的画面超过 160 万个面，已切换为单独查看。可缩小剖切范围后重试。')
+      } else setError(String(e))
     }
-  }, [display, f, pack])
+  }, [display, canvasScene, layers, f, pack, editing])
   useEffect(() => {
     stage.current?.mark(sel && included(sel, f) ? sel : undefined)
   }, [sel])
   useEffect(() => () => pack?.dispose(), [pack])
+  // A second drop or shortcut can arrive before React paints the busy overlay.
+  const actionPending = useRef(false)
   async function action(message: string, fn: () => Promise<void>) {
-    if (busy) return
+    if (actionPending.current) return
+    actionPending.current = true
+    run?.pause()
     setBusy(message)
     setError('')
     menu(false)
@@ -292,32 +536,354 @@ function App() {
       await new Promise((r) => setTimeout(r, 20))
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (!(e instanceof DOMException && e.name === 'AbortError'))
+        setError(e instanceof Error ? e.message : String(e))
     } finally {
+      actionPending.current = false
       setBusy('')
     }
   }
-  async function load(file?: File, compare = false) {
-    if (!file) return
-    await action('正在读取 ' + file.name, async () => {
-      if (file.size > 160 * 1024 * 1024) throw Error('文件过大')
+  const confidence = assessment && tab === 5 && (
+    <div className="confidence">
+      <div>
+        投影保存版本 · {versionName ?? '未确认'}{' '}
+        {source.version ? '(DataVersion ' + source.version + ')' : '（无版本号）'}
+        <div>基础规则 · Java 版 26.4</div>
+        {physics && versionName === '1.21.4' && <div>掉落物竖直阻力采用 1.21.4 的计算精度。</div>}
+        <div>保存版本仅表示文件格式，机器的适用版本需另行验证。</div>
+        {run && recordVersion && recordVersion !== lensVersion && (
+          <p data-record-version={recordVersion}>
+            这份记录由 Lens v{recordVersion} 保存。当前按 v{lensVersion}{' '}
+            重新模拟，时序和结果可能变化。精确复现请用保存时的版本。
+          </p>
+        )}
+      </div>
+      {assessment.hasThrows && physics && (
+        <>
+          {!run && (
+            <label>
+              投掷物规则
+              <select
+                value={throwChoice}
+                onChange={(e) => setThrowChoice(e.target.value as ThrowChoice)}
+              >
+                <option value="auto">自动</option>
+                <option value="modern">现代 · 26.4</option>
+                <option value="1.21.4">1.21.4</option>
+                <option value="1.21.1">1.21.1</option>
+                <option value="1.20.1">1.20.1</option>
+              </select>
+            </label>
+          )}
+          <p>
+            {!versionName && throwChoice === 'auto' && '未匹配已测版本，默认采用现代规则。'}
+            雪球、鸡蛋和末影珍珠按
+            {legacyThrow
+              ? legacyThrow + ' 先移动，再计算阻力和重力'
+              : '现代规则先计算重力和阻力，再移动'}
+            。实体命中判定{fixedHitMargin ? '外扩 0.3 格' : '随飞行时间外扩 0 至 0.3 格'}
+            。其他机制仍参考 Java 版 26.4。
+          </p>
+        </>
+      )}
+      <details>
+        <summary>
+          模拟可信度 ·{' '}
+          {assessment.groups.length ? assessment.groups.length + ' 类限制' : '未发现已知风险项'}
+        </summary>
+        <p>
+          按投影初态检查，同一对象可涉及多项。更新顺序、活塞和碰撞仍有近似，关键时序请在原版复核。
+        </p>
+        {live(() =>
+          assessment.groups.map(([message, { count, index }]) => {
+            const p = data.parts[index]
+            return (
+              <button key={message} disabled={!!p.hidden} onClick={() => select(p, true)}>
+                <span>
+                  {message} × {count}
+                </span>
+                <small>
+                  {p.hidden ? '示例已移除' : '定位示例'} · {label(p.id)} · 初始{' '}
+                  {xyzText(initialParts[index].pos)}
+                </small>
+              </button>
+            )
+          }),
+        )}
+      </details>
+    </div>
+  )
+  function toggleEdit() {
+    menu(false)
+    setSel(undefined)
+    setTab(5)
+    if (!editing) {
+      patch({
+        changes: undefined,
+        path: undefined,
+        inventory: false,
+        xray: false,
+        fillId: '',
+        entities: true,
+        invisible: true,
+      })
+      document.querySelector('article')?.scrollTo(0, 0)
+    }
+    setEditing(!editing)
+  }
+  function edit(next: Draft) {
+    if (next === draft) return
+    const scene = applyDraft(source, draft, next)
+    const lo: Scene['min'] = [...f.lo],
+      hi: Scene['max'] = [...f.hi]
+    for (let i = 0; i < 3; i++) {
+      const clamp = (n: number) => Math.max(scene.min[i], Math.min(scene.max[i], n))
+      if (f.single && i === f.axis) lo[i] = hi[i] = clamp(lo[i])
+      else {
+        lo[i] = lo[i] === source.min[i] ? scene.min[i] : clamp(lo[i])
+        hi[i] = hi[i] === source.max[i] ? scene.max[i] : clamp(hi[i])
+      }
+    }
+    setDraft(next)
+    setData(scene)
+    setSel(undefined)
+    patch({ lo, hi })
+  }
+  const prepared = useRef<{ pack: Pack; parts: Part[] } | undefined>(undefined)
+  useEffect(() => {
+    if (!editing || !pack) {
+      prepared.current = undefined
+      return
+    }
+    let live = true
+    const before = pack.images.size
+    const delta =
+      prepared.current?.pack === pack ? editDelta(source.parts, prepared.current.parts) : undefined
+    prepared.current = { pack, parts: source.parts }
+    void pack
+      .prepare(delta?.added ?? source.parts)
+      .then(() => {
+        if (prepared.current?.pack === pack && before !== pack.images.size)
+          setF((prev) => ({ ...prev }))
+      })
+      .catch((e) => {
+        if (live) setError(String(e))
+      })
+    return () => {
+      live = false
+    }
+  }, [editing, source, pack])
+  function simulate() {
+    void action('正在初始化电路…', () => startSession(source, f))
+  }
+  function restoreSource(
+    target: Scene,
+    saved: Recording,
+    raw: Uint8Array | undefined,
+    base: Scene,
+    recovered = false,
+  ) {
+    run?.close()
+    setRegionFocus(undefined)
+    originalFile.current = raw
+    setOther(undefined)
+    setData(target)
+    const next = { base, past: saved.edits ?? [], future: [] }
+    setDraft(next)
+    safety.reset(next, recovered)
+    setPhysics(saved.physics)
+    setTransport(saved.transport)
+    setRefreshOnLoad(saved.refreshOnLoad)
+    setDaylight(saved.daylight)
+    setThrowChoice(saved.throwChoice)
+  }
+  async function startSession(
+    target: Scene,
+    filters: Filters,
+    saved?: Recording,
+    raw?: Uint8Array,
+    base?: Scene,
+    savedVersion?: string,
+  ) {
+    requireSimulationSize(target.parts.length)
+    if (pack) await pack.prepare(target.parts, true)
+    const session = new Session(
+      target,
+      saved?.physics ?? physics,
+      (active, changed) => {
+        try {
+          stage.current?.refresh(active.scene, changed, active.net)
+        } catch (e) {
+          stage.current?.resetScene()
+          throw e
+        }
+      },
+      saved?.transport ?? transport,
+      saved?.daylight ?? (hasDetector && daylight),
+      filters.origin,
+      saved?.refreshOnLoad ?? refreshOnLoad,
+      saved ? rules(target.version, saved.throwChoice).legacyThrow : legacyThrow,
+      saved,
+      rules(target.version, saved?.throwChoice ?? throwChoice).fixedHitMargin,
+    )
+    if (saved) {
+      const controller = new AbortController()
+      setOpening(controller)
+      setBusy('正在恢复模拟 · ' + saved.tick + ' gt')
+      try {
+        await session.settled(controller.signal)
+      } catch (error) {
+        session.close()
+        throw error
+      } finally {
+        setOpening(undefined)
+      }
+      restoreSource(target, saved, raw, base ?? target)
+    }
+    setEditing(false)
+    savedFilters.current = filters
+    setScopeOpen(saved?.scopeOpen ?? false)
+    setRecordVersion(savedVersion)
+    setRun(session)
+    setF({
+      ...filters,
+      changes: undefined,
+      path: undefined,
+      liveBounds:
+        session.pistons.length || session.bodies.length || session.drops.length
+          ? { min: target.min, max: target.max }
+          : undefined,
+    })
+    setSel(undefined)
+    changeView('iso')
+    search('')
+    setTab(saved?.scopeOpen ? 3 : 5)
+    document.querySelector('article')?.scrollTo(0, 0)
+  }
+  function saveSchematic() {
+    void action('正在写入投影…', async () => {
+      const bytes = exportSchematic(draft, originalFile.current)
+      const name = fileStem(source.name)
+      const suffix =
+        originalFile.current && draft.base.parts.length && draft.past.length ? '-edited' : ''
+      download(
+        new Blob([bytes], { type: 'application/octet-stream' }),
+        name + suffix + '.litematic',
+      )
+      safety.markSaved(draft)
+    })
+  }
+  function editRecord(): Recording {
+    return {
+      editing: true,
+      tick: 0,
+      end: 0,
+      origin: f.origin,
+      speed: 20,
+      physics,
+      transport,
+      daylight: hasDetector && daylight,
+      refreshOnLoad,
+      throwChoice,
+      initialChunks: {},
+      actions: [],
+      probes: [],
+      scopeOpen: false,
+      ...(draft.past.length ? { edits: draft.past } : {}),
+    }
+  }
+  function saveRecording() {
+    void action('正在保存模拟记录…', async () => {
+      const record: Recording = run ? await run.recording(throwChoice, scopeOpen) : editRecord()
+      if (draft.past.length) record.edits = draft.past
+      const bytes = await encodeRecording(source.name, originalFile.current, record)
+      const name = fileStem(source.name)
+      download(
+        new Blob([bytes], { type: 'application/octet-stream' }),
+        name + (run ? '-' + record.tick + 'gt' : '-edited') + '.lens',
+      )
+      safety.markSaved(draft)
+    })
+  }
+  function exitSimulation() {
+    run?.close()
+    setRun(undefined)
+    setF({ ...(savedFilters.current ?? defaults(source)), origin: f.origin })
+    setSel(undefined)
+    changeView('iso')
+    setTab(5)
+  }
+  async function restoreBase() {
+    if (!basePack || pack === basePack) return
+    // The previous atlas and icon bitmaps have already been disposed.
+    const next = new Pack(basePack.title, basePack.files)
+    await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
+    setBasePack(next)
+    setPack(next)
+    manage(false)
+    if (cacheOK && lib.selected === pack?.version + '-' + pack?.title) {
+      const selected = lib.list.find((e) => e.version === next.version && e.title === next.title)
+      setLib(await saveLibrary({ ...lib, selected: selected?.key ?? '' }))
+    }
+  }
+  async function load(input?: File | Blank, compare = false, overlay = false, recovered = false) {
+    if (!input || busy) return
+    const fresh = !(input instanceof File)
+    if (
+      !compare &&
+      !overlay &&
+      safety.dirty &&
+      (fresh || /\.(lens|litematic)$/i.test(input.name)) &&
+      !window.confirm(
+        '当前投影有未保存的编辑。确定放弃修改并' +
+          (recovered ? '恢复本机草稿' : fresh ? '新建投影' : '打开另一个文件') +
+          '吗？取消后可用 Ctrl + S 下载副本。',
+      )
+    )
+      return
+    await action(fresh ? '正在创建空白投影…' : '正在读取 ' + input.name, async () => {
+      const file =
+        input instanceof File
+          ? input
+          : new File([createSchematic(input)], fileStem(input.name) + '.litematic')
+      const isRecord = !compare && /\.lens$/i.test(file.name)
+      if (overlay && (!basePack || !/\.zip$/i.test(file.name)))
+        throw Error('请先加载基础材质，再选择要叠加的资源包 ZIP。')
+      if (file.size > (isRecord ? recordLimit : 160 * 1024 * 1024)) throw Error('文件过大')
       const bytes = new Uint8Array(await file.arrayBuffer())
       if (/\.(jar|zip)$/i.test(file.name) && !compare) {
-        const isOverlay = overlay && basePack && file.name.toLowerCase().endsWith('.zip')
         const next = new Pack(
-          isOverlay ? basePack!.title + ' + ' + file.name : file.name,
+          overlay ? basePack!.title + ' + ' + file.name : file.name,
           bytes,
-          isOverlay ? basePack : undefined,
+          overlay ? basePack : undefined,
         )
-        await next.prepare(data.parts.concat(other?.parts ?? []))
-        if (!isOverlay) setBasePack(next)
+        await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
+        if (!overlay) setBasePack(next)
         setPack(next)
         manage(false)
-        setOverlay(false)
         if (cacheOK && rememberNext) setLib(await remember(lib, next))
         return
       }
-      if (!/\.litematic$/i.test(file.name)) throw Error('请选择 .litematic 投影')
+      if (isRecord) {
+        const { record, scene, source: raw, base, version } = await decodeRecording(bytes)
+        const filters = { ...defaults(scene), origin: record.origin }
+        if (record.editing) {
+          if (pack) await pack.prepare(scene.parts)
+          restoreSource(scene, record, raw, base, recovered)
+          setRun(undefined)
+          setSel(undefined)
+          setF(filters)
+          setScopeOpen(false)
+          setTab(5)
+          changeView('iso')
+          last.current = null
+          setEditFile((v) => v + 1)
+          setEditing(true)
+        } else await startSession(scene, filters, record, raw, base, version)
+        return
+      }
+      if (!/\.litematic$/i.test(file.name))
+        throw Error(compare ? '请选择 .litematic 投影' : '请选择 .litematic 投影或 .lens 模拟记录')
       const next = decode(bytes, file.name)
       const entry =
         lib.auto &&
@@ -339,6 +905,8 @@ function App() {
         setTab(3)
         return
       }
+      run?.close()
+      setRun(undefined)
       setOther(undefined)
       setF((prev) => ({
         ...defaults(next),
@@ -350,16 +918,35 @@ function App() {
         flow: prev.flow,
         machinery: prev.machinery,
       }))
+      setRegionFocus(undefined)
+      originalFile.current = bytes
+      last.current = null
+      setScopeOpen(false)
+      setEditFile((v) => v + 1)
+      setEditing(fresh || !next.parts.length)
+      if (fresh || !next.parts.length) setTab(5)
+      const clean = { base: next, past: [], future: [] }
+      setDraft(clean)
+      safety.reset(clean)
+      setThrowChoice('auto')
       setData(next)
+      setRefreshOnLoad(false)
       changeView('iso')
     })
   }
-  const pick = (type: 'file' | 'jar' | 'diff') => ({
+  const pick = (type: 'file' | 'jar' | 'diff' | 'overlay') => ({
     type: 'file',
     hidden: true,
-    accept: type === 'jar' ? '.jar,.zip' : '.litematic',
+    accept:
+      type === 'overlay'
+        ? '.zip'
+        : type === 'jar'
+          ? '.jar,.zip'
+          : type === 'file'
+            ? '.litematic,.lens'
+            : '.litematic',
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-      void load(e.target.files?.[0], type === 'diff')
+      void load(e.target.files?.[0], type === 'diff', type === 'overlay')
       e.target.value = ''
     },
   })
@@ -386,7 +973,13 @@ function App() {
     const filtered = items.filter(
       (p) =>
         !q ||
-        (label(p.id) + p.id + xyzText(p.pos) + p.items.map((i) => i.id + label(i.id)).join())
+        (
+          label(p.id) +
+          p.id +
+          xyzText(p.pos) +
+          (p.nbt?.Item?.id ?? '') +
+          p.items.map((i) => i.id + label(i.id)).join()
+        )
           .toLowerCase()
           .replaceAll(' ', '')
           .includes(q.toLowerCase().replaceAll(' ', '')),
@@ -398,13 +991,20 @@ function App() {
             {glyph(p.id)}
             <span>
               {label(p.id)}
+              {p.nbt?.Item?.id && (
+                <small>
+                  {label(p.nbt.Item.id)} × {p.nbt.Item.count ?? p.nbt.Item.Count ?? 1}
+                </small>
+              )}
               <small>{xyzText(p.pos)}</small>
             </span>
             {isStorage(p) && <b>{known(p) ? count(p) : '?'}</b>}
             <Icon name="arrow" />
           </button>
         ))}
-        {filtered.length > 300 && <p>显示前 300 项，共 {filtered.length} 项。可按名称或坐标筛选。</p>}
+        {filtered.length > 300 && (
+          <p>显示前 300 项，共 {filtered.length} 项。可按名称或坐标筛选。</p>
+        )}
       </>
     )
   }
@@ -428,12 +1028,7 @@ function App() {
           <Button icon="close" tip="取消选择" run={() => select()} />
         </div>
         <code>{p.id}</code>
-        <dl>
-          <dt>坐标 XYZ</dt>
-          <dd>{xyzText(p.pos)}</dd>
-          <dt>区域</dt>
-          <dd>{p.region}</dd>
-        </dl>
+        <Coordinates p={p} origin={f.origin} />
         <button
           className="wide"
           onClick={() => {
@@ -446,7 +1041,7 @@ function App() {
         >
           只看所在 {'XYZ'[f.axis]} 层
         </button>
-        {other && p.kind === 'block' && (
+        {other && !run && p.kind === 'block' && (
           <details open>
             <summary>版本对照 · 当前坐标</summary>
             {[data, other].map((src, i) => {
@@ -517,8 +1112,8 @@ function App() {
         )}
         {p.nbt && (
           <details>
-            <summary>原始 NBT 数据</summary>
-            <pre>{JSON.stringify(p.nbt, null, 2).slice(0, 32000)}</pre>
+            <summary>{p.synthetic ? '模拟' : '原始'} NBT 数据</summary>
+            <pre>{JSON.stringify(run?.originalNBT.get(p) ?? p.nbt, null, 2).slice(0, 32000)}</pre>
           </details>
         )}
       </>
@@ -542,6 +1137,7 @@ function App() {
       <input ref={fileInput} {...pick('file')} />
       <input ref={jarInput} {...pick('jar')} />
       <input ref={cmpInput} {...pick('diff')} />
+      <input ref={overlayInput} {...pick('overlay')} />
       <header>
         <div className="brand">
           <span>
@@ -552,8 +1148,18 @@ function App() {
         <div className="filename" title={data.name}>
           <Icon name="file" />
           <strong>{data.name}</strong>
+          {safety.dirty && (
+            <small className="unsaved" data-unsaved>
+              未保存
+            </small>
+          )}
         </div>
         <div className="actions">
+          {!run && (
+            <button aria-pressed={editing} onClick={toggleEdit}>
+              {editing ? '完成编辑' : '编辑'}
+            </button>
+          )}
           <Button
             icon="pack"
             tip="材质管理"
@@ -570,11 +1176,27 @@ function App() {
           </Button>
           {exportOpen && (
             <div className="menu">
+              {!run && (editing || draft.past.length > 0 || safety.dirty) && (
+                <button onClick={saveRecording}>保存编辑副本 .lens</button>
+              )}
+              {run && (
+                <button
+                  className="recordDownload"
+                  aria-label="保存模拟记录"
+                  onClick={saveRecording}
+                >
+                  <strong>保存模拟记录 .lens</strong>
+                  <small>包含完整投影、NBT 和操作记录</small>
+                </button>
+              )}
+              <button onClick={saveSchematic}>
+                {run ? '导出模拟初态 .litematic' : '导出投影 .litematic'}
+              </button>
               <button onClick={() => void save(false)}>透明 PNG</button>
               <button onClick={() => void save(true)}>旋转视频 WebM</button>
               <button
                 onClick={() => {
-                  exportList(data, materials, goods)
+                  exportList(data, materials, goods())
                   menu(false)
                 }}
               >
@@ -582,260 +1204,658 @@ function App() {
               </button>
             </div>
           )}
-          <button className="primary" onClick={() => fileInput.current?.click()}>
+          <button
+            title="新建空白 .litematic 投影"
+            onClick={() => {
+              menu(false)
+              setCreating(true)
+            }}
+          >
+            <Icon name="more" />
+            新建
+          </button>
+          <button
+            className="primary"
+            title="打开 .litematic 投影或 .lens 模拟记录"
+            onClick={() => fileInput.current?.click()}
+          >
             <Icon name="folder" />
             打开投影
           </button>
         </div>
       </header>
       <div className="body">
-        <section className="viewer" onClick={() => menu(false)}>
-          <div id="stage" ref={node} />
-          <div className="views">
-            {[
-              ['iso', '立体'],
-              ['top', '俯视'],
-              ['front', '正视'],
-              ['side', '侧视'],
-            ].map(([k, t]) => (
-              <button key={k} aria-pressed={k === view} onClick={() => focusView(k)}>
-                {t}
-              </button>
-            ))}
-          </div>
-          <div className="tools">
-            <Button
-              icon="pack"
-              tip="工程图层"
-              on={tab === 4}
-              run={() => {
-                setTab(4)
-                document.querySelector('article')?.scrollTo(0, 0)
-              }}
-            />
-            <Button icon="reset" tip="重置视角" run={() => focusView('iso')} />
-            <Button
-              icon="grid"
-              tip="区块网格（投影原点对齐）"
-              on={f.grid}
-              run={() => patch({ grid: !f.grid })}
-            />
-            <Button
-              icon="box"
-              tip="容器透视"
-              on={f.inventory}
-              run={() => {
-                patch({ inventory: !f.inventory })
-                select()
-              }}
-            />
-            <Button
-              icon="entity"
-              tip="显示实体"
-              on={f.entities}
-              run={() => patch({ entities: !f.entities })}
-            />
-            <Button
-              icon="border"
-              tip="实体范围示意"
-              on={f.boxes}
-              run={() => patch({ boxes: !f.boxes, entities: true })}
-            />
-          </div>
-          <div className="renderMode">
-            <i />
-            {pack ? '本地材质' : '简化模型'}
-          </div>
-          {f.changes && (
-            <button className="badge" onClick={toggleDiff}>
-              差异视图 ×
-            </button>
-          )}
-          <Slices f={f} patch={patch} data={display} sel={sel} />
-          <div className="hint">左键旋转　·　中键平移　·　滚轮缩放　·　双击聚焦　·　↑ ↓ 换层</div>
-        </section>
-        <aside>
-          <div className="stats">
-            {[
-              ['方块', blocks.length + (data.lights ?? 0)],
-              ['容器', stores.length],
-              ['实体', entities.length],
-            ].map(([t, v]) => (
-              <div key={t}>
-                <strong>{v}</strong>
-                <span>{t}</span>
-              </div>
-            ))}
-          </div>
-          <nav>
-            {tabs.map((t, i) => (
+        <div className="workspace">
+          <section className={editing ? 'viewer editing' : 'viewer'} onClick={() => menu(false)}>
+            <div id="stage" ref={node}>
+              {flying && <div aria-hidden="true" className="reticle" />}
+              {run && scopeOpen && <Pins run={run} stage={stage.current} f={f} />}
+            </div>
+            <div className="views">
+              {[
+                ['iso', '立体'],
+                ['top', '俯视'],
+                ['front', '正视'],
+                ['side', '侧视'],
+              ].map(([k, t]) => (
+                <button key={k} aria-pressed={!flying && k === view} onClick={() => focusView(k)}>
+                  {t}
+                </button>
+              ))}
               <button
-                key={t}
-                aria-pressed={tab === i}
-                onClick={() => {
-                  setTab(i)
-                  search('')
-                  document.querySelector('article')?.scrollTo(0, 0)
+                title="无碰撞自由飞行 (F)"
+                aria-pressed={flying}
+                onClick={() => stage.current?.toggleFlight()}
+              >
+                {flying ? '返回' : '漫游'}
+                <kbd aria-hidden="true">F</kbd>
+              </button>
+              <button
+                title="性能面板 (F3)"
+                aria-pressed={metrics}
+                onClick={(e) => {
+                  setMetrics(!metrics)
+                  e.currentTarget.blur()
                 }}
               >
-                {t}
+                性能<kbd aria-hidden="true">F3</kbd>
               </button>
-            ))}
-          </nav>
-          <article>
-            {tab === 4 && <Tools f={f} patch={patch} goods={goods} label={label} />}
-
-            {tab === 0 &&
-              (sel ? (
-                inspector(sel)
-              ) : (
-                <>
-                  <h3>投影信息</h3>
-                  {!!net.warnings.length && (
-                    <details>
-                      <summary>检查提示 · {net.warnings.length}</summary>
-                      {net.warnings.slice(0, 100).map(({ p, text }, i) => (
-                        <button key={i} className="row" onClick={() => select(p, true)}>
-                          {text} · {xyzText(p.pos)}
-                        </button>
-                      ))}
-                    </details>
+            </div>
+            <div className="telemetry">
+              {flight?.active && (
+                <div className="flightBar">
+                  {editing ? (
+                    <label>
+                      速度{' '}
+                      <select
+                        aria-label="漫游速度"
+                        value={flight.speed}
+                        onChange={(e) => {
+                          stage.current?.flight.setSpeed(+e.target.value)
+                          e.target.blur()
+                        }}
+                      >
+                        {speeds.map((n) => (
+                          <option key={n} value={n}>
+                            {n} 格/秒
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <span>{flight.speed} 格/秒</span>
                   )}
-                  {!!data.lights && (
-                    <p>已隐藏 {data.lights} 个隐形光源。材料清单保留数量，差异视图忽略光源。</p>
-                  )}
-                  <dl>
-                    <dt>尺寸 XYZ</dt>
-                    <dd>{data.max.map((v, i) => v - data.min[i] + 1).join(' × ')}</dd>
-                    <dt>作者</dt>
-                    <dd>{data.author || '未记录'}</dd>
-                    <dt>区域数</dt>
-                    <dd>{data.regions}</dd>
-                    <dt>数据版本</dt>
-                    <dd>{data.version || '示例'}</dd>
-                  </dl>
-                  <button
-                    className="wide"
-                    aria-pressed={f.inventory}
-                    onClick={() => patch({ inventory: !f.inventory })}
-                  >
-                    <Icon name="box" />
-                    容器透视
-                    <span className="switch" />
-                  </button>
-                  <h3>
-                    容器定位 <b>{stores.length}</b>
-                  </h3>
-                  {filterBox}
-                  {rows(stores)}
-                  {!stores.length && <p>未识别出容器。点击视图中的任意方块检查状态。</p>}
-                </>
-              ))}
-            {tab === 1 && (
-              <>
-                {filterBox}
-                {[materials, goods].map((list, i) => (
-                  <section key={i}>
-                    <h3>
-                      {i ? '容器填充物' : '投影方块'}
-                      <b>{list.reduce((s, it) => s + it[1], 0)}</b>
-                    </h3>
-                    {list
-                      .filter(([id]) => (id + label(id)).toLowerCase().includes(q.toLowerCase()))
-                      .map(([id, n]) => (
-                        <button
-                          className="row"
-                          key={id}
-                          title={id}
-                          onClick={() =>
-                            select(
-                              i
-                                ? stores.find((p) => p.items.some((it) => it.id === id))
-                                : blocks.find((p) => p.id === id),
-                              true,
-                            )
-                          }
-                        >
-                          {glyph(id)}
-                          <span>{label(id)}</span>
-                          <b>{n}</b>
-                        </button>
+                  <label title="只影响漫游显示，区块运算保持不变">
+                    视距{' '}
+                    <select
+                      aria-label="漫游视距"
+                      value={flight.range}
+                      onChange={(e) => {
+                        stage.current?.flight.setRange(Number(e.target.value))
+                        e.target.blur()
+                      }}
+                    >
+                      {[32, 64, 128, 256, 1000000].map((n) => (
+                        <option key={n} value={n}>
+                          {n === 1000000 ? '全景' : n + ' 格'}
+                        </option>
                       ))}
-                  </section>
+                    </select>
+                  </label>
+                  <label>
+                    灵敏度{' '}
+                    <select
+                      aria-label="鼠标灵敏度"
+                      value={flight.sensitivity}
+                      onChange={(e) => {
+                        stage.current?.flight.setSensitivity(+e.target.value)
+                        e.target.blur()
+                      }}
+                    >
+                      {sensitivities.map((n) => (
+                        <option key={n} value={n}>
+                          {n}%
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              {metrics && stage.current && <Metrics stage={stage.current} run={run} />}
+              {flight?.active && (
+                <div className="flightHelp">
+                  {flight.locked ? (
+                    'Esc 释放鼠标'
+                  ) : flight.fallback ? (
+                    <>
+                      {editing ? '拖动环视 · 单击编辑' : '拖动环视 · 单击检查'}{' '}
+                      <button onClick={() => stage.current?.flight.lock()}>重试锁定</button>
+                    </>
+                  ) : (
+                    '单击画布继续环视'
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="tools">
+              {!editing && (
+                <Button
+                  icon="pack"
+                  tip="工程图层"
+                  on={tab === 4}
+                  run={() => {
+                    setTab(4)
+                    document.querySelector('article')?.scrollTo(0, 0)
+                  }}
+                />
+              )}
+              <Button icon="reset" tip="重置视角" run={() => focusView('iso')} />
+              <Button
+                icon="grid"
+                tip={
+                  f.origin.some(Boolean)
+                    ? '区块网格（世界原点 ' + xyzText(f.origin) + '）'
+                    : '区块网格（投影原点对齐）'
+                }
+                on={f.grid}
+                run={() => patch({ grid: !f.grid })}
+              />
+              {!editing && (
+                <Button
+                  icon="box"
+                  tip="容器透视"
+                  on={f.inventory}
+                  run={() => {
+                    patch({ inventory: !f.inventory })
+                    select()
+                  }}
+                />
+              )}
+              <Button
+                icon="entity"
+                tip="显示实体"
+                on={f.entities}
+                run={() => patch({ entities: !f.entities })}
+              />
+              <Button
+                icon="border"
+                tip="实体范围示意"
+                on={f.boxes}
+                run={() => patch({ boxes: !f.boxes, entities: true })}
+              />
+            </div>
+            <div className="renderMode">
+              <i />
+              {pack ? '本地材质' : '简化模型'}
+            </div>
+            {f.changes && (
+              <button className="badge" onClick={toggleDiff}>
+                差异视图 ×
+              </button>
+            )}
+            <Slices f={f} patch={patch} data={display} sel={sel} />
+            {!editing && (
+              <div className="hint">
+                {flying
+                  ? 'WASD 移动 · 空格 / Shift 升降 · R 加速 · 滚轮调速 · 左键检查' +
+                    (run ? ' · 右键操作' : '')
+                  : run
+                    ? '右键操作元件　·　左键检查　·　中键平移　·　滚轮缩放'
+                    : '左键旋转　·　中键平移　·　滚轮缩放　·　双击聚焦　·　↑ ↓ 换层'}
+              </div>
+            )}
+          </section>
+          {run && scopeOpen && (
+            <Scope
+              run={run}
+              select={select}
+              label={label}
+              openScope={openScope}
+              openLog={openLog}
+              close={() => {
+                run.inspect()
+                setScopeOpen(false)
+              }}
+            />
+          )}
+        </div>
+        {editing && stage.current ? (
+          <aside>
+            <Editor
+              key={editFile}
+              stage={stage.current}
+              draft={draft}
+              pack={pack}
+              scene={source}
+              filters={f}
+              change={edit}
+              finish={simulate}
+              save={saveRecording}
+              exportFile={saveSchematic}
+              label={label}
+              glyph={glyph}
+              disabled={blocked}
+              flying={flying}
+            />
+          </aside>
+        ) : (
+          <aside>
+            {run ? (
+              <Transport run={run} exit={exitSimulation} openLog={openLog} />
+            ) : (
+              <div className="stats">
+                {[
+                  ['方块', blocks.length + (data.lights ?? 0)],
+                  ['容器', stores.length],
+                  ['实体', entities.length],
+                ].map(([t, v]) => (
+                  <div key={t}>
+                    <strong>{v}</strong>
+                    <span>{t}</span>
+                  </div>
                 ))}
-                <p>方块按投影 ID 统计，含流体和多方块结构的各部分。库存仅统计文件中记录的直接内容。</p>
-              </>
+              </div>
             )}
-            {tab === 2 && (
-              <>
-                <h3>
-                  实体列表 <b>{entities.length}</b>
-                </h3>
-                {filterBox}
-                {rows(entities)}
-                <p>
-                  {entities.length
-                    ? '实体位置取自投影，形状与范围为示意。点选查看原始数据。'
-                    : '投影未记录实体。'}
-                </p>
-              </>
+            {large && !run && (
+              <div className="viewOnly" role="status">
+                <strong>大型投影 · 可编辑和模拟</strong>共{' '}
+                {source.parts.length.toLocaleString('zh-CN')} 个部件。查看、编辑与模拟共用 20
+                万上限。
+              </div>
             )}
-            {tab === 3 && (
-              <>
-                <h3>对比另一份投影</h3>
-                <p>以投影原点对齐，比较方块、状态与方块实体数据。当前文件作为旧版。</p>
-                <button className="wide" onClick={() => cmpInput.current?.click()}>
-                  <Icon name="diff" />
-                  选择新版投影
+            <nav>
+              {tabs.map((t, i) => (
+                <button
+                  key={t}
+                  aria-pressed={tab === i}
+                  onClick={() => {
+                    setTab(i)
+                    if (run && i === 3) setScopeOpen(true)
+                    search('')
+                    document.querySelector('article')?.scrollTo(0, 0)
+                  }}
+                >
+                  {run && i === 3 ? '波形' : t}
                 </button>
-                {other && comparison && (
+              ))}
+            </nav>
+            <article>
+              {tab === 5 &&
+                (run ? (
                   <>
-                    <p>{other.name}</p>
-                    <button className="wide" onClick={toggleDiff} aria-pressed={!!f.changes}>
-                      仅显示差异
+                    {placement}
+                    {confidence}
+                    <button className="wide" onClick={saveRecording}>
+                      保存模拟记录 .lens
+                    </button>
+                    <p>
+                      记录包含投影及完整时间轴，拖入即可继续模拟。分享前请检查告示牌、容器和实体数据。
+                    </p>
+                    <SimulationPanel
+                      run={run}
+                      label={label}
+                      select={select}
+                      openScope={openScope}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <h3>
+                      红石模拟 <small>实验性</small>
+                    </h3>
+                    <p>在投影副本上运行，初始暂停，可逐刻推进。退出时恢复原始投影。</p>
+                    {large && (
+                      <p>
+                        启动和回放会复制整份投影，内存占用较高。剖切只影响显示。只查电路时可关闭实体运动和物品运输。
+                      </p>
+                    )}
+                    <p>模拟以 Java 版 26.4 默认规则为参考。导入 JAR 只更换材质和模型。</p>
+                    {confidence}
+                    {placement}
+                    <label className="physicsOption">
+                      <input
+                        type="checkbox"
+                        checked={refreshOnLoad}
+                        onChange={(e) => setRefreshOnLoad(e.target.checked)}
+                      />
+                      载入时更新全部元件
+                    </label>
+                    {refreshOnLoad ? (
+                      <p>按投影顺序检查元件并处理邻居更新。可能唤醒 BUD 或点燃已受电的 TNT。</p>
+                    ) : (
+                      <p>
+                        默认保留活塞、发射器等元件的保存状态，收到更新后再响应供电。红石粉等仍会重算。
+                      </p>
+                    )}
+                    {hasTransport && (
+                      <label className="physicsOption">
+                        <input
+                          type="checkbox"
+                          checked={transport}
+                          onChange={(e) => setTransport(e.target.checked)}
+                        />
+                        模拟物品运输
+                      </label>
+                    )}
+                    {(!!entities.length || hasTnt || (hasOutput && transport)) && (
+                      <label className="physicsOption">
+                        <input
+                          type="checkbox"
+                          checked={physics}
+                          onChange={(e) => setPhysics(e.target.checked)}
+                        />
+                        模拟实体运动
+                      </label>
+                    )}
+                    {hasTnt && !physics && (
+                      <p className="simWarning">关闭实体运动后，TNT 不会点燃。</p>
+                    )}
+                    {hasDetector && (
+                      <>
+                        <label className="physicsOption">
+                          <input
+                            type="checkbox"
+                            checked={daylight}
+                            onChange={(e) => setDaylight(e.target.checked)}
+                          />
+                          正午遮光测试
+                        </label>
+                        <p>
+                          每 20 gt
+                          检查阳光探测器正上方一格，模拟露天或单格遮挡。关闭时可手动调节信号。
+                        </p>
+                      </>
+                    )}
+                    <button className="primary simStart" onClick={simulate}>
+                      模拟当前投影
+                    </button>
+                    <button className="wide" onClick={() => fileInput.current?.click()}>
+                      打开模拟记录 .lens
+                    </button>
+                    <h3>模拟范围</h3>
+                    <p>
+                      在输入源设置 0 gt
+                      脉冲，观察同刻变化。选中活塞、投掷器或发射器，可检查准连接与等待更新的 BUD。
+                    </p>
+                    <p>
+                      活塞最多推拉 12
+                      块。实体运动可触发压力板和探测铁轨。碰撞、更新顺序和导电性为近似值。
+                    </p>
+                    <p>
+                      普通铁轨可在三岔口随信号变轨。进入模拟后可在「区块运算」分别控制方块和实体的推进。
+                    </p>
+                    {hasTransport && (
+                      <p>
+                        漏斗先输出再吸入，投掷器优先投进容器。发射器可放置矿车、船筏和潜影盒，其他物品按掉落物抛出。放置、抛出和地面回收需要开启实体运动。
+                      </p>
+                    )}
+                  </>
+                ))}
+              {tab === 4 && (
+                <>
+                  {showRegion && stage.current && (
+                    <RegionView
+                      key={editFile}
+                      scene={source}
+                      stage={stage.current}
+                      focus={regionFocus}
+                      setFocus={(focus) => {
+                        setSel(undefined)
+                        setRegionFocus(focus)
+                      }}
+                      label={label}
+                    />
+                  )}
+                  <GlassControl change={(n) => stage.current?.setGlassTransparency(n)} />
+                  {placement}
+                  {live(() => (
+                    <Tools f={f} patch={patch} goods={goods()} label={label} />
+                  ))}
+                </>
+              )}
+
+              {tab === 0 &&
+                (sel ? (
+                  run ? (
+                    <LiveInspector
+                      run={run}
+                      p={sel}
+                      openScope={openScope}
+                      reveal={() => setScopeOpen(true)}
+                    >
+                      {() => inspector(sel)}
+                    </LiveInspector>
+                  ) : (
+                    inspector(sel)
+                  )
+                ) : (
+                  <>
+                    <h3>投影信息</h3>
+                    {!run && (
+                      <button
+                        className="wide"
+                        onClick={() => {
+                          patch({ changes: undefined })
+                          setTab(4)
+                          document.querySelector('article')?.scrollTo(0, 0)
+                        }}
+                      >
+                        查看投影分区
+                      </button>
+                    )}
+                    {!!net.warnings.length && (
+                      <details>
+                        <summary>检查提示 · {net.warnings.length}</summary>
+                        {net.warnings.slice(0, 100).map(({ p, text }, i) => (
+                          <button key={i} className="row" onClick={() => select(p, true)}>
+                            {text} · {xyzText(p.pos)}
+                          </button>
+                        ))}
+                      </details>
+                    )}
+                    {!!data.lights && (
+                      <p>已隐藏 {data.lights} 个隐形光源。材料清单保留数量，差异视图忽略光源。</p>
+                    )}
+                    <dl>
+                      <dt>尺寸 XYZ</dt>
+                      <dd>{data.max.map((v, i) => v - data.min[i] + 1).join(' × ')}</dd>
+                      <dt>作者</dt>
+                      <dd>{data.author || '未记录'}</dd>
+                      <dt>区域数</dt>
+                      <dd>{data.regions}</dd>
+                      <dt>数据版本</dt>
+                      <dd>{data.version || '示例'}</dd>
+                    </dl>
+                    <button
+                      className="wide"
+                      aria-pressed={f.inventory}
+                      onClick={() => patch({ inventory: !f.inventory })}
+                    >
+                      <Icon name="box" />
+                      容器透视
                       <span className="switch" />
                     </button>
+                    <h3>
+                      容器定位 <b>{stores.length}</b>
+                    </h3>
                     {filterBox}
-                    {(['added', 'removed', 'changed'] as const).map((k, i) => (
-                      <section key={k}>
-                        <h3>
-                          <i style={{ background: '#' + changes[k].toString(16) }} />
-                          {['新增', '移除', '变更'][i]}
-                          <b>{comparison[k].length}</b>
-                        </h3>
-                        {rows(comparison[k])}
-                      </section>
-                    ))}
+                    {live(() => rows(stores))}
+                    {!stores.length && <p>未识别出容器。点击视图中的任意方块检查状态。</p>}
                   </>
-                )}
-              </>
-            )}
-          </article>
-          <div className="resource">
-            {pack ? (
-              <>
-                <span>
-                  {pack.title} · {fallback} 个简化方块
-                  {pack.version && data.version && pack.version !== data.version
-                    ? ' · 数据版本不匹配'
-                    : ''}
-                </span>
-                <Button icon="close" tip="卸载材质" run={() => void unload()} />
-              </>
-            ) : (
-              <button onClick={() => manage(true)}>加载本机游戏 JAR 可显示原版方块材质</button>
-            )}
-          </div>
-        </aside>
+                ))}
+              {tab === 1 && (
+                <>
+                  {filterBox}
+                  {live(() =>
+                    [materials, goods()].map((list, i) => (
+                      <section key={i}>
+                        <h3>
+                          {i ? '容器填充物' : '投影方块'}
+                          <b>{list.reduce((s, it) => s + it[1], 0)}</b>
+                        </h3>
+                        {list
+                          .filter(([id]) =>
+                            (id + label(id)).toLowerCase().includes(q.toLowerCase()),
+                          )
+                          .map(([id, n]) => (
+                            <button
+                              className="row"
+                              key={id}
+                              title={id}
+                              onClick={() =>
+                                select(
+                                  i
+                                    ? stores.find((p) => p.items.some((it) => it.id === id))
+                                    : blocks.find((p) => p.id === id),
+                                  true,
+                                )
+                              }
+                            >
+                              {glyph(id)}
+                              <span>{label(id)}</span>
+                              <b>{n}</b>
+                            </button>
+                          ))}
+                      </section>
+                    )),
+                  )}
+                  <p>
+                    方块按投影 ID 统计，含流体和多方块结构的各部分。库存统计
+                    {run ? '当前模拟中' : '文件中记录的'}容器的直接内容，不含在途掉落物。
+                  </p>
+                </>
+              )}
+              {tab === 2 && (
+                <>
+                  {live(() => {
+                    const visible = run?.visibleEntities() ?? entities
+                    return (
+                      <>
+                        <h3>
+                          实体列表 <b>{visible.length}</b>
+                        </h3>
+                        {filterBox}
+                        {rows(visible)}
+                        <p>
+                          {visible.length
+                            ? run?.physics
+                              ? '位置随模拟更新，点选可查看实时运动和物品数量。'
+                              : '实体位置取自投影，形状与范围为示意。点选查看原始数据。'
+                            : run
+                              ? '当前没有在场实体。'
+                              : '投影未记录实体。'}
+                        </p>
+                      </>
+                    )
+                  })}
+                </>
+              )}
+              {tab === 3 && run && (
+                <DebugPanel
+                  run={run}
+                  stage={stage.current}
+                  label={label}
+                  select={select}
+                  show={scopeOpen}
+                  openScope={openScope}
+                />
+              )}
+              {tab === 3 && !run && (
+                <>
+                  <h3>对比另一份投影</h3>
+                  <p>以投影原点对齐，比较方块、状态与方块实体数据。当前文件作为旧版。</p>
+                  <button className="wide" onClick={() => cmpInput.current?.click()}>
+                    <Icon name="diff" />
+                    选择新版投影
+                  </button>
+                  {other && comparison && (
+                    <>
+                      <p>{other.name}</p>
+                      <button className="wide" onClick={toggleDiff} aria-pressed={!!f.changes}>
+                        仅显示差异
+                        <span className="switch" />
+                      </button>
+                      {filterBox}
+                      {(['added', 'removed', 'changed'] as const).map((k, i) => (
+                        <section key={k}>
+                          <h3>
+                            <i style={{ background: '#' + changes[k].toString(16) }} />
+                            {['新增', '移除', '变更'][i]}
+                            <b>{comparison[k].length}</b>
+                          </h3>
+                          {rows(comparison[k])}
+                        </section>
+                      ))}
+                    </>
+                  )}
+                </>
+              )}
+            </article>
+            <div className="resource">
+              {pack ? (
+                <>
+                  <span>
+                    {pack.title} · {fallback} 个简化方块
+                    {pack.version && data.version && pack.version !== data.version
+                      ? ' · 数据版本不匹配'
+                      : ''}
+                  </span>
+                  <Button icon="close" tip="卸载材质" run={() => void unload()} />
+                </>
+              ) : (
+                <button onClick={() => manage(true)}>加载本机游戏 JAR 可显示原版方块材质</button>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
       <footer>
         <span>
           <Icon name="shield" />
           仅在本机处理
         </span>
-        <span>拖入 .litematic 打开投影</span>
-        <span>v0.2.1</span>
+        <button className="helpKey" onClick={openHelp} aria-label="快捷键与本机草稿">
+          快捷键与草稿 · F1
+        </button>
+        <span className="draftHint">
+          {safety.message ||
+            (safety.backup ? '可恢复本机草稿' : '拖入 .litematic 投影或 .lens 模拟记录')}
+        </span>
+        <span>v{lensVersion}</span>
       </footer>
+      {help && (
+        <WorkspaceHelp
+          safety={safety}
+          close={() => showHelp(false)}
+          restore={(file) => {
+            showHelp(false)
+            void load(file, false, false, true)
+          }}
+        />
+      )}
+      {creating && (
+        <NewProject
+          initial={pack?.version}
+          replace={!!run || !!draft.past.length || !!draft.future.length}
+          close={() => setCreating(false)}
+          create={(config, downloadOnly) => {
+            setCreating(false)
+            if (!downloadOnly) {
+              void load(config)
+              return
+            }
+            try {
+              const bytes = createSchematic(config)
+              download(
+                new Blob([bytes], { type: 'application/octet-stream' }),
+                fileStem(config.name) + '.litematic',
+              )
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err))
+            }
+          }}
+        />
+      )}
       {manager && (
         <div className="shade" onClick={() => manage(false)}>
           <section
@@ -854,25 +1874,25 @@ function App() {
               只用于读取模型与贴图。记忆功能会将筛选后的资源保存在当前浏览器，不会保存投影或游戏代码。
             </p>
             <div className="cacheRow">
-              <button
-                className="primary"
-                onClick={() => {
-                  setOverlay(false)
-                  jarInput.current?.click()
-                }}
-              >
+              <button className="primary" onClick={() => jarInput.current?.click()}>
                 导入 JAR 或完整包
               </button>
-              <button
-                disabled={!basePack}
-                onClick={() => {
-                  setOverlay(true)
-                  jarInput.current?.click()
-                }}
-              >
+              <button disabled={!basePack} onClick={() => overlayInput.current?.click()}>
                 叠加资源包 ZIP
               </button>
             </div>
+            <p>
+              先导入 Java 版客户端
+              JAR，再叠加材质包。支持原版方块、物品和部分实体贴图。再次叠加会替换本次的覆盖包。光影和模组动画不生效。
+            </p>
+            {!!pack?.overlayFiles && (
+              <div className="cacheRow">
+                <span>已读取 {pack.overlayFiles} 个资源文件，实际显示取决于投影用到的材质。</span>
+                <button onClick={() => void action('正在恢复基础材质…', restoreBase)}>
+                  恢复基础材质
+                </button>
+              </div>
+            )}
             {cacheOK ? (
               <>
                 <label>
@@ -889,7 +1909,9 @@ function App() {
                     checked={lib.auto}
                     onChange={(e) => {
                       const auto = e.target.checked
-                      void action('保存偏好…', async () => setLib(await saveLibrary({ ...lib, auto })))
+                      void action('保存偏好…', async () =>
+                        setLib(await saveLibrary({ ...lib, auto })),
+                      )
                     }}
                   />
                   按投影数据版本自动匹配
@@ -957,9 +1979,10 @@ function App() {
         </div>
       )}
       {(drag || busy) && (
-        <div className="overlay">
+        <div className="overlay" style={busy ? { pointerEvents: 'auto' } : undefined}>
           <Icon name="cube" />
           {busy || '松开以打开本地文件'}
+          {opening && <button onClick={() => opening.abort()}>取消恢复</button>}
         </div>
       )}
     </main>

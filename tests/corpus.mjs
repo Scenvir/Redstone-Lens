@@ -36,6 +36,18 @@ try {
     const path = join(folder, f)
     const s = decode(readFileSync(path), 'fixture')
     await input(0, path)
+    assert.ok(
+      await page.locator('#stage canvas').evaluate(async (c) => {
+        await new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        )
+        const gl = c.getContext('webgl2')
+        const pixels = new Uint8Array(c.width * c.height * 4)
+        gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+        return !gl.isContextLost() && !gl.getError() && pixels.some((n, i) => i % 4 === 3 && n > 0)
+      }),
+      'Expected a nonempty WebGL frame',
+    )
     const stats = await page.locator('.stats strong').allTextContents()
     const entities = s.parts.filter((p) => p.kind === 'entity').length
     assert.equal(+stats[0], s.parts.length - entities + s.lights)

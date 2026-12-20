@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
 
-// Build an original 32 × 25 × 32 hopper array, over the face limit but well under
+// Build an original 32 × 48 × 32 hopper array, over the face limit but well under
 // the file and block limits. No third-party schematic or Minecraft assets needed.
 function hopperArray() {
   const bytes = []
@@ -26,7 +26,7 @@ function hopperArray() {
   tag(10, 'Regions')
   tag(10, 'array')
   vec('Position', 0, 0, 0)
-  vec('Size', 32, 25, 32)
+  vec('Size', 32, 48, 32)
   tag(9, 'BlockStatePalette')
   bytes.push(10)
   int(2)
@@ -36,8 +36,8 @@ function hopperArray() {
     bytes.push(0)
   }
   tag(12, 'BlockStates')
-  int(800)
-  bytes.push(...Buffer.alloc(6400, 0x55), 0, 0, 0)
+  int(1536)
+  bytes.push(...Buffer.alloc(12288, 0x55), 0, 0, 0)
   return gzipSync(Buffer.from(bytes))
 }
 
@@ -65,7 +65,11 @@ try {
   assert(await painted())
   const input = page.locator('input[type=file]').first()
   const load = async (buffer) => {
-    await input.setInputFiles({ name: 'array.litematic', mimeType: 'application/octet-stream', buffer })
+    await input.setInputFiles({
+      name: 'array.litematic',
+      mimeType: 'application/octet-stream',
+      buffer,
+    })
     await idle()
     await page.locator('[role=alert]').waitFor()
     const message = await page.locator('[role=alert]').innerText()
