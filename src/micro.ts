@@ -42,6 +42,7 @@ export type MicroEvent = {
   due?: number
   priority?: number
   sequence?: number
+  inputs?: { pos: Vec; level: number; qc?: boolean }[]
 }
 export type MicroQuery = {
   type: 'micro'
@@ -54,14 +55,24 @@ export type MicroQuery = {
   focus?: Vec
   probes?: number[]
   phase?: Phase
+  causeOrder?: number
 }
 export const traceLimit = 4096
+export const causeWindow = 16
+export const causeDepth = 64
+const causeCapacity = 32768
+export type CausePath = {
+  steps: (MicroEvent & { tick: number })[]
+  feedback?: number
+  stop: 'input' | 'load' | 'window' | 'depth' | 'capacity' | 'unknown'
+}
 export type MicroResult = {
   tick: number
   total: number
   matched: number
   events: MicroEvent[]
   counts: Partial<Record<Phase, number>>
+  path?: CausePath
   error?: string
 }
 const labels: Record<Scheduled['action'], string> = {
@@ -84,18 +95,65 @@ function contains(p: Vec | undefined, target: Vec) {
   )
 }
 
-// Attached only to the requested tick of a private replay. Apply position,
-// probe and phase filters before bounding the retained rows, not afterwards.
+// Only an explicit backtrace records unfiltered predecessor events. IDs are
+// monotonic across ticks, independent of the per-tick order used in the UI.
+type Link = { id: number; parent?: number; event: CausePath['steps'][number] }
 export class MicroLog {
   result: MicroResult
   phase: Phase = 'load'
   cells: Cell[] = []
   deep: boolean
-  private query: Pick<MicroQuery, 'focus' | 'probes' | 'phase'>
-  constructor(query: Pick<MicroQuery, 'tick' | 'deep' | 'focus' | 'probes' | 'phase'>) {
+  current?: number
+  private history: Link[] = []
+  private sequence = 0
+  private tick: number
+  private scheduled = new WeakMap<Scheduled, number>()
+  private query: Pick<MicroQuery, 'focus' | 'probes' | 'phase' | 'causeOrder'>
+  constructor(
+    query: Pick<MicroQuery, 'tick' | 'deep' | 'focus' | 'probes' | 'phase' | 'causeOrder'>,
+  ) {
     this.query = query
+    this.tick = query.tick
     this.deep = query.deep
     this.result = { tick: query.tick, total: 0, matched: 0, events: [], counts: {} }
+  }
+  begin(tick: number) {
+    this.tick = tick
+    this.current = undefined
+    this.result.total = 0
+  }
+  private ancestors(start: Link): CausePath {
+    const path: CausePath = { steps: [], stop: 'unknown' }
+    const seen = new Map<string, number>()
+    let link = start
+    for (;;) {
+      const { event, parent } = link
+      const tick = event.tick
+      path.steps.push(event)
+      // Only fold recurring transitions across ticks. Multiple writes in a
+      // single gt are important, including two zero-tick pulses at one cell.
+      if (event.kind === 'write' && !event.entity && path.feedback === undefined) {
+        const key = [event.index, event.pos, event.id, event.phase, event.detail].join('|')
+        if (seen.has(key) && seen.get(key) !== tick) path.feedback = path.steps.length - 1
+        seen.set(key, tick)
+      }
+      if (parent === undefined) {
+        if (event.kind === 'input') path.stop = 'input'
+        else if (event.phase === 'load') path.stop = 'load'
+        else if (this.result.tick > causeWindow && event.kind === 'fire') path.stop = 'window'
+        break
+      }
+      if (path.steps.length === causeDepth) {
+        path.stop = 'depth'
+        break
+      }
+      link = this.history[parent % causeCapacity]
+      if (!link || link.id !== parent) {
+        path.stop = 'capacity'
+        break
+      }
+    }
+    return path
   }
   private record(
     index: number,
@@ -110,18 +168,20 @@ export class MicroLog {
   ) {
     const r = this.result
     const order = ++r.total
-    const { focus, probes, phase } = this.query
-    if (focus && !contains(pos, focus) && !contains(from, focus) && !contains(via, focus)) return
-    if (
-      probes &&
-      !probes.some((i) => (!entity && i === index) || contains(from, this.cells[i].pos))
-    )
-      return
+    const { focus, probes, phase, causeOrder } = this.query
     const p = this.phase
-    r.counts[p] = (r.counts[p] ?? 0) + 1
-    if (phase && phase !== p) return
-    if (++r.matched > traceLimit) return
-    r.events.push({
+    if (causeOrder === undefined) {
+      if (focus && !contains(pos, focus) && !contains(from, focus) && !contains(via, focus)) return
+      if (
+        probes &&
+        !probes.some((i) => (!entity && i === index) || contains(from, this.cells[i].pos))
+      )
+        return
+      r.counts[p] = (r.counts[p] ?? 0) + 1
+      if (phase && phase !== p) return
+      if (++r.matched > traceLimit) return
+    } else if (r.path) return
+    const event: MicroEvent = {
       order,
       phase: p,
       index,
@@ -133,14 +193,39 @@ export class MicroLog {
       ...(via ? { via: [...via] as Vec } : {}),
       ...(entity ? { entity: true } : {}),
       ...(s ? { due: s.due, priority: s.priority, sequence: s.order } : {}),
-    })
+    }
+    if (causeOrder === undefined) {
+      r.events.push(event)
+      return
+    }
+    const serial = ++this.sequence
+    const link = { id: serial, event: { ...event, tick: this.tick }, parent: this.current }
+    this.history[serial % causeCapacity] = link
+    if (this.tick === r.tick && order === causeOrder) r.path = this.ancestors(link)
+    return serial
+  }
+  // A check can leave the output unchanged. Keep its input snapshot on the
+  // notification itself, including when that is the selected event.
+  sample(index: number) {
+    if (!this.current) return
+    const link = this.history[this.current % causeCapacity]
+    if (link?.id !== this.current) return
+    const e = link.event
+    if (e.index !== index || (e.kind !== 'nc' && e.kind !== 'fire') || e.inputs) return
+    e.inputs = []
+    return e.inputs
   }
   block(index: number, kind: Kind, detail: string, from?: Vec, via?: Vec, s?: Scheduled) {
     const c = this.cells[index]
-    if (c) this.record(index, c.id, c.pos, kind, detail, from, via, s)
+    if (c) return this.record(index, c.id, c.pos, kind, detail, from, via, s)
   }
   schedule(s: Scheduled | undefined, kind: 'queue' | 'fire' | 'cancel' | 'skip', reason = '') {
-    if (s) this.block(s.i, kind, labels[s.action] + reason, undefined, undefined, s)
+    if (!s) return
+    const dispatch = kind === 'fire' || kind === 'skip'
+    if (dispatch) this.current = this.scheduled.get(s)
+    const id = this.block(s.i, kind, labels[s.action] + reason, undefined, undefined, s)
+    if (kind === 'queue' && id) this.scheduled.set(s, id)
+    if (dispatch) this.current = id
   }
   entity(b: { index: number; id: string; pos: Vec }, detail: string, from?: Vec) {
     this.record(b.index, b.id, b.pos, 'entity', detail, from, undefined, undefined, true)

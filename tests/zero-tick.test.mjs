@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Circuit } from '../src/simulator.ts'
+import { traceTick } from '../src/micro-replay.ts'
 import { describeCircuit, isInput } from '../src/circuit.ts'
 import { network } from '../src/inspection.ts'
 import { MotionWorld } from '../src/motion.ts'
@@ -91,6 +92,25 @@ test('two sticky pulls open and close a dust path inside one block-event phase',
   assert.equal(s.cells[11].state.east, 'none')
   s.step(2)
   assert.equal(s.power[14], 15)
+  const q = {
+    cells: parts,
+    bodies: [],
+    options: {},
+    actions: [{ type: 'input', index: 7, control: 'toggle', tick: 10 }],
+    tick: 13,
+    deep: true,
+    focus: parts[14].pos,
+  }
+  const lamp = traceTick(q).events.find((e) => e.index === 14 && e.kind === 'write')
+  const path = traceTick({ ...q, causeOrder: lamp.order }).path
+  assert.equal(path.stop, 'input')
+  assert.equal(path.steps.at(-1).tick, 10)
+  assert.equal(path.steps.at(-1).index, 7)
+  assert.ok(path.steps.some((e) => e.tick === 11 && e.kind === 'fire' && e.phase === 'BE'))
+  assert.ok(path.steps.some((e) => e.tick === 11 && e.index === 11 && e.detail.includes('→ 14')))
+  assert.ok(path.steps.some((e) => e.kind === 'pp' && e.index === 13))
+  assert.ok(path.steps.some((e) => e.kind === 'queue' && e.due === 13))
+  assert.ok(path.steps.some((e) => e.kind === 'nc' && e.index === 12 && e.inputs[0].level === 14))
   s.step(6)
   assert.equal(s.power[14], 0)
   s.step(15)

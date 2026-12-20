@@ -6,6 +6,8 @@
 
 **推荐第一次使用时下载 ZIP。** 解压后打开 `Redstone-Lens.html`，把同目录的 `Regions-1.0.0.litematic` 拖入页面。在「图层 → 投影分区」依次突出显示两座平台，沿红石线找到另一端的灯。想直接看微时序，可以打开 `MicroTiming-1.0.0.lens`，在「波形 → 微时序」选第 3 游戏刻。
 
+**试用 main 的新功能**　打开 [自动构建](https://github.com/Scenvir/Redstone-Lens/actions/workflows/release.yml)，登录 GitHub 后从成功运行的 Artifacts 下载 `Redstone-Lens-<提交号>`。解压后可直接打开 HTML。进入「波形 → 微时序」，勾选「深度追踪」，点选事件后用「追溯触发」查看上游。正式版仍从上方发行记录下载。
+
 ![内置分拣台的检查视图](docs/preview.png)
 
 ## 第一次打开

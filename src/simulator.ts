@@ -38,6 +38,7 @@ const UP = 4,
 const level = (n: number) => Math.max(0, Math.min(15, Math.trunc(n) || 0))
 const isDiode = (k: string) => k === 'repeater' || k === 'comparator'
 type Motion = {
+  cause?: number
   base: number
   status: PistonStatus
   payload: number[]
@@ -56,7 +57,7 @@ export class Circuit {
   tick = 0
   onWrite?: (index: number, before: number, after: number, props: Props, detail?: string) => void
   private index = new Map<string, number>()
-  private pistonChecks = new Map<number, boolean>()
+  private pistonChecks = new Map<number, boolean | { extend: boolean; cause: number }>()
   private watchPower = new Set<number>()
   private hasBuds = false
   bud = new Map<number, BudState>()
@@ -80,12 +81,17 @@ export class Circuit {
   private moving = new Set<number>()
   private offsets = new Map<number, Vec>()
   private displaced = new Set<number>()
-  private dirty = new NeighborUpdates<number | { i: number; from: Vec; via?: Vec }>()
+  private dirty = new NeighborUpdates<
+    number | { i: number; from?: Vec; via?: Vec; cause?: number }
+  >()
   private micro?: MicroLog
   phase: Phase = 'load'
   private stage(p: Phase) {
     this.phase = p
-    if (this.micro) this.micro.phase = p
+    if (this.micro) {
+      this.micro.phase = p
+      this.micro.current = undefined
+    }
   }
   trace(log: MicroLog) {
     this.micro = log
@@ -100,7 +106,12 @@ export class Circuit {
               .map(([k, v]) => k + '=' + v)
               .join(', ')
           : before + ' → ' + after
-      log.block(index, 'write', detail ? detail + (before !== after ? ' · ' + state : '') : state)
+      const id = log.block(
+        index,
+        'write',
+        detail ? detail + (before !== after ? ' · ' + state : '') : state,
+      )
+      if (id && Object.keys(props).length) log.current = id
     }
   }
   private queued: Uint8Array
@@ -374,10 +385,12 @@ export class Circuit {
     if (this.micro?.deep && from !== undefined) {
       this.dirty.add({
         i,
+        cause: this.micro.current,
         from: this.cells[from].pos,
         via: typeof via === 'number' ? this.cells[via]?.pos : via,
       })
-    } else this.dirty.add(i)
+    } else if (this.micro?.current) this.dirty.add({ i, cause: this.micro.current })
+    else this.dirty.add(i)
   }
   private schedule(i: number, delay: number, action: Action, priority: Priority = 0) {
     // Java torches and diodes ignore neighbor rescheduling while still due
@@ -482,9 +495,15 @@ export class Circuit {
         // immediately, before the sender schedules its own fall. Output neighbors
         // (NC) are processed by settle() after that fall has been scheduled.
         if (k === 'observer' && stateChange) {
-          if (this.micro?.deep) this.micro.block(j, 'pp', '观察面变化', this.cells[i].pos)
+          const parent = this.micro?.current
+          if (this.micro?.deep)
+            this.micro.current = this.micro.block(j, 'pp', '观察面变化', this.cells[i].pos)
           this.schedule(j, 2, 'rise')
-        } else this.dirty.add(this.micro?.deep ? { i: ~j, from: this.cells[i].pos } : ~j)
+          if (this.micro) this.micro.current = parent
+        } else
+          this.dirty.add(
+            this.micro?.deep ? { i: ~j, from: this.cells[i].pos, cause: this.micro.current } : ~j,
+          )
       }
     }
     // A moved redstone block can power a diagonal QC device without notifying it.
@@ -567,6 +586,7 @@ export class Circuit {
       this.kind[i] === 'comparator' &&
       props.powered !== undefined &&
       props.powered === cell.state.powered
+    const parent = this.micro?.current
     this.onWrite?.(i, this.power[i], p, props, detail)
     Object.assign(cell.state, props)
     this.power[i] = p
@@ -582,6 +602,7 @@ export class Circuit {
           this.enqueue(this.at(next.pos), false, i)
       }
     }
+    if (this.micro) this.micro.current = parent
   }
   // Output towards the receiver. Conductors can relay strong power to dust,
   // while dust itself weakly powers blocks and cannot feed itself through them.
@@ -619,13 +640,21 @@ export class Circuit {
   }
   private inputPower(i: number, dust = false) {
     let p = 0
-    for (let d = 0; d < 6 && p < 15; d++) p = Math.max(p, this.read(i, d, dust))
+    const inputs = this.micro?.sample(i)
+    for (let d = 0; d < 6 && (p < 15 || inputs); d++) {
+      const signal = this.read(i, d, dust)
+      if (inputs && signal)
+        inputs.push({ pos: [...this.cells[this.near(i, d)].pos], level: signal })
+      p = Math.max(p, signal)
+    }
     if (dust) {
       for (const { wire, above } of this.slopes.get(i) ?? []) {
         if (this.solidAt(this.near(above ? i : wire, UP))) continue
         // A transparent support (glass, top slab) only transmits uphill.
         if (above && !this.solidAt(this.near(wire, DOWN))) continue
-        p = Math.max(p, this.power[wire] - 1)
+        const signal = this.power[wire] - 1
+        if (inputs && signal > 0) inputs.push({ pos: [...this.cells[wire].pos], level: signal })
+        p = Math.max(p, signal)
       }
     }
     return p
@@ -717,15 +746,30 @@ export class Circuit {
   // Quasi-connectivity is checked when the piston is notified. The space
   // above it can be air, so this check cannot rely on the six direct links.
   private pistonSignal(i: number) {
-    for (let d = 0; d < 6; d++)
-      if ((this.kind[i] !== 'piston' || d !== this.facing[i]) && this.read(i, d)) return 2
+    const inputs = this.micro?.sample(i)
+    let signal = 0
+    for (let d = 0; d < 6; d++) {
+      if (this.kind[i] === 'piston' && d === this.facing[i]) continue
+      const power = this.read(i, d)
+      if (!power) continue
+      if (!inputs) return 2
+      inputs.push({ pos: [...this.cells[this.near(i, d)].pos], level: power })
+      signal = 2
+    }
     const above = shift(this.cells[i].pos, UP)
     for (let d = 0; d < DOWN; d++) {
       const j = this.at(shift(above, d))
-      if (j >= 0 && (this.output(j, d ^ 1) || (this.conductor[j] && this.conducted(j, false))))
-        return 1
+      if (j < 0) continue
+      const power = Math.max(
+        this.output(j, d ^ 1),
+        this.conductor[j] ? this.conducted(j, false) : 0,
+      )
+      if (!power) continue
+      if (!inputs) return 1
+      inputs.push({ pos: [...this.cells[j].pos], level: power, qc: true })
+      if (!signal) signal = 1
     }
-    return 0
+    return signal
   }
   // Reconnect changed faces in both directions, keeping block and probe indices.
   private relocate(ids: number[], edit: () => void, silent = -1) {
@@ -953,7 +997,7 @@ export class Circuit {
     }
     const front = extend && cell.id === 'sticky_piston' ? this.near(i, dir) : -1
     const wetFront = this.cells[front]?.state.waterlogged === 'true' ? front : undefined
-    const motion = { base: i, status, payload, head, move, wetFront }
+    const motion = { base: i, status, payload, head, move, wetFront, cause: this.micro?.current }
     this.motions.set(i, motion)
     this.motionOrder.add(motion)
     const detail =
@@ -1126,11 +1170,14 @@ export class Circuit {
   // completion. Recheck power here to discard stale requests from the same gt.
   private pistonEvents() {
     const prior = this.phase
+    const parent = this.micro?.current
     this.stage('BE')
     let budget = 0
     // Map iteration follows insertion order and visits events added by earlier moves.
-    for (const [i, requested] of this.pistonChecks) {
+    for (const [i, check] of this.pistonChecks) {
       if (!this.canTick(i)) continue
+      const requested = typeof check === 'boolean' ? check : check.extend
+      if (this.micro) this.micro.current = typeof check === 'boolean' ? undefined : check.cause
       this.pistonChecks.delete(i)
       this.changed.add(i)
       if (++budget > 100000) throw Error('活塞事件过多，请缩小投影。')
@@ -1149,7 +1196,8 @@ export class Circuit {
         if (this.blocked.delete(i)) this.changed.add(i)
         continue
       }
-      this.micro?.block(i, 'fire', extend ? 'BE · 伸出' : 'BE · 收回')
+      if (this.micro)
+        this.micro.current = this.micro.block(i, 'fire', extend ? 'BE · 伸出' : 'BE · 收回')
       const prev = this.motions.get(i)
       if (prev) {
         if (prev.status.action !== 'extend' || extend) continue
@@ -1164,6 +1212,7 @@ export class Circuit {
       this.settle()
     }
     this.stage(prior)
+    if (this.micro) this.micro.current = parent
   }
   private advanceMotion(i: number, m: Motion) {
     // Keep a moving assembly together when a participating chunk pauses.
@@ -1176,8 +1225,10 @@ export class Circuit {
       if (i >= 0) this.changed.add(i)
       return
     }
+    if (this.micro) this.micro.current = m.cause
     if (m.status.until <= this.tick) this.finishMotion(i, m)
     else this.moveFaces(m, m.status.until === this.tick + 2)
+    if (this.micro) this.micro.current = undefined
   }
   private advanceMotions() {
     if (!this.motionOrder.size) return
@@ -1186,11 +1237,13 @@ export class Circuit {
   }
   private settle(payload?: number[]) {
     let count = 0
+    const parent = this.micro?.current
     for (let e = this.dirty.next(); e !== undefined; e = this.dirty.next()) {
       const i = typeof e === 'number' ? e : e.i
-      if (typeof e !== 'number') {
-        if (i < 0) this.micro?.block(~i, 'pp', '观察面变化', e.from)
-        else if (this.micro) {
+      if (this.micro) this.micro.current = typeof e === 'number' ? undefined : e.cause
+      if (typeof e !== 'number' && e.from && this.micro) {
+        if (i < 0) this.micro.current = this.micro.block(~i, 'pp', '观察面变化', e.from)
+        else {
           const origin = e.via ?? e.from
           const direction = this.cells[i].pos.map((x, k) => x - origin[k])
           const face = direction.findIndex((x) => x !== 0)
@@ -1198,7 +1251,13 @@ export class Circuit {
             face < 0
               ? ''
               : ['东', '西', '上', '下', '南', '北'][2 * face + Number(direction[face] < 0)]
-          this.micro.block(i, 'nc', '邻居更新' + (side ? ' · 向' + side : ''), e.from, e.via)
+          this.micro.current = this.micro.block(
+            i,
+            'nc',
+            '邻居更新' + (side ? ' · 向' + side : ''),
+            e.from,
+            e.via,
+          )
         }
       }
       if (++count > 2000000) throw Error('单刻更新过多，请重置或缩小投影。')
@@ -1242,8 +1301,8 @@ export class Circuit {
             continue
           }
         }
-        this.pistonChecks.set(i, !!signal)
-        this.micro?.block(i, 'queue', signal ? 'BE · 请求伸出' : 'BE · 请求收回')
+        const cause = this.micro?.block(i, 'queue', signal ? 'BE · 请求伸出' : 'BE · 请求收回')
+        this.pistonChecks.set(i, cause ? { extend: !!signal, cause } : !!signal)
         this.changed.add(i)
       } else if (k === 'tnt') {
         if (!this.initializing) this.prime(i, !!payload?.includes(i))
@@ -1321,6 +1380,7 @@ export class Circuit {
         }
       }
     }
+    if (this.micro) this.micro.current = parent
   }
   // Only model local source formation in a moved, waterloggable block.
   // The fluid tick belongs to the neighboring source, not the moving block
@@ -1516,18 +1576,19 @@ export class Circuit {
   input(i: number, control: Control, value = 0) {
     if (!this.cells[i] || this.cells[i].hidden || this.moving.has(i)) return
     this.stage('input')
-    this.micro?.block(
-      i,
-      'input',
-      {
-        toggle: '手动操作',
-        cycle: '切换档位',
-        update: '更新自身',
-        neighbors: '更新相邻方块',
-        level: '信号 ' + value,
-        pulse: '测试脉冲 ' + value + ' gt',
-      }[control],
-    )
+    if (this.micro)
+      this.micro.current = this.micro.block(
+        i,
+        'input',
+        {
+          toggle: '手动操作',
+          cycle: '切换档位',
+          update: '更新自身',
+          neighbors: '更新相邻方块',
+          level: '信号 ' + value,
+          pulse: '测试脉冲 ' + value + ' gt',
+        }[control],
+      )
     const k = this.kind[i],
       s = this.cells[i].state
     // Player actions occur between world ticks. Only the test pulse tool

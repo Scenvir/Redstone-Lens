@@ -35,7 +35,11 @@ try {
   const width = async () =>
     assert.deepEqual(
       await p.evaluate(() =>
-        [...document.querySelectorAll('article,.micro,.microList,.microRow,.microBar,.scope')]
+        [
+          ...document.querySelectorAll(
+            'article,.micro,.microList,.microRow,.microBar,.scope,.triggerPath,.triggerSteps',
+          ),
+        ]
           .filter((a) => a.clientWidth + 1 < a.scrollWidth)
           .map((a) => [a.className, a.scrollWidth, a.clientWidth]),
       ),
@@ -74,6 +78,17 @@ try {
   )
   await click('下一事件')
   await p.locator('.microDetail[data-phase=NTE]').waitFor()
+  await click('追溯触发')
+  await p.getByText(/追溯到手动输入/).waitFor()
+  const steps = p.locator('.triggerSteps button')
+  await steps.last().click()
+  assert.match(await steps.last().innerText(), /0 gt.*手动操作/s)
+  assert.equal(await steps.last().getAttribute('aria-pressed'), 'true')
+  await at(5)
+  await p.setViewportSize({ width: 390, height: 844 })
+  await width()
+  await p.setViewportSize({ width: 1320, height: 830 })
+  await click('收起溯源')
   await click('下一阶段')
   await p.locator('.microDetail[data-phase=E]').waitFor()
   await click('下一阶段')
@@ -131,6 +146,27 @@ try {
   await p.locator('.updateRow').first().waitFor()
   await click('+2 gt')
   await at(7)
+  for (let t = 9; t <= 17; t += 2) {
+    await click('+2 gt')
+    await at(t)
+  }
+  const clock = p.locator('.plot').first()
+  const bounds = await clock.boundingBox()
+  await clock.click({ position: { x: (16.5 / 32) * bounds.width, y: 10 } })
+  await click('微时序')
+  await p.locator('.microRow[data-kind=write]').filter({ hasText: '3, 1' }).first().click()
+  await click('追溯触发')
+  await btn('可能的反馈 · 展开更早记录').waitFor()
+  const folded = await steps.count()
+  await click('可能的反馈 · 展开更早记录')
+  assert.ok((await steps.count()) > folded)
+  await p.getByText(/追溯到手动输入/).waitFor()
+  await steps.last().click()
+  await click('折叠可能的反馈')
+  assert.equal(await steps.count(), folded)
+  assert.equal(await steps.first().getAttribute('aria-pressed'), 'true')
+  await at(17)
+  await click('返回更新列表')
   await open('WaterPulses')
   await at(12)
   const plot = p.locator('.plot').first()

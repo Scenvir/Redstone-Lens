@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   stages,
   kinds,
+  causeDepth,
+  causeWindow,
+  type CausePath,
   traceLimit,
   type MicroEvent,
   type MicroQuery,
@@ -18,6 +21,142 @@ export const phaseTag = (p: Phase) => (p in tags ? tags[p as keyof typeof tags] 
 const xyz = (p: Vec) => p.map((x) => +x.toFixed(3)).join(', ')
 const phaseTitle = (e: MicroEvent) => phaseTag(e.phase) + ' · ' + stages[e.phase]
 type Params = Pick<Access, 'run' | 'label'> & { selected: number; stage: Stage | null }
+
+const stops = {
+  input: '追溯到手动输入',
+  load: '追溯到载入',
+  window: '已到回看范围，较早的请求未记录',
+  depth: '达到 ' + causeDepth + ' 步上限',
+  capacity: '事件过多，较早的记录已被覆盖',
+  unknown: '没有更早的触发记录',
+}
+
+function TriggerPath({
+  run,
+  label,
+  selected,
+  target,
+  mark,
+}: Pick<Params, 'run' | 'label' | 'selected'> & {
+  target: MicroEvent
+  mark: (event: MicroEvent) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [expanded, expand] = useState(false)
+  const [path, setPath] = useState<CausePath>()
+  const [error, fail] = useState('')
+  const [active, setActive] = useState(0)
+  useEffect(() => {
+    if (!open || path) return
+    let worker: Worker | undefined
+    try {
+      const base = run.replay(0, 1)
+      const request: MicroQuery = {
+        type: 'micro',
+        cells: base.cells,
+        bodies: base.bodies ?? [],
+        options: base.options ?? {},
+        tick: selected,
+        actions: base.actions.filter((a) => a.tick <= selected),
+        deep: true,
+        causeOrder: target.order,
+      }
+      const w = (worker = simulationWorker())
+      w.onmessage = ({ data }: MessageEvent<MicroResult>) => {
+        w.terminate()
+        if (data.path) setPath(data.path)
+        else fail(data.error ?? '找不到目标事件，请重新追踪。')
+      }
+      w.onerror = (e) => {
+        w.terminate()
+        fail(e.message || '溯源线程出错')
+      }
+      w.postMessage(request)
+    } catch (e) {
+      worker?.terminate()
+      fail(String(e))
+    }
+    return () => worker?.terminate()
+  }, [run, selected, target, open, path])
+  const folded = !expanded && path?.feedback !== undefined
+  const steps = path?.steps.slice(0, folded ? path.feedback! + 1 : undefined)
+  return (
+    <div className="triggerPath">
+      <button
+        aria-expanded={open}
+        onClick={() => {
+          if (open) {
+            mark(target)
+            setActive(0)
+          }
+          fail('')
+          setOpen(!open)
+        }}
+      >
+        {open ? (path || error ? '收起溯源' : '取消溯源') : '追溯触发'}
+      </button>
+      {open &&
+        (error ? (
+          <p role="alert">{error}</p>
+        ) : !path ? (
+          <small role="status">正在回看至 {Math.max(0, selected - causeWindow)} gt…</small>
+        ) : (
+          <>
+            <small>从所选事件向前追踪，点选可定位。记录触发检查的更新，供电可能另有来源。</small>
+            <div className="triggerSteps" aria-label="触发路径">
+              {steps?.map((e, i) => (
+                <button
+                  key={i}
+                  aria-pressed={active === i}
+                  onClick={() => {
+                    setActive(i)
+                    mark(e)
+                  }}
+                >
+                  <b>
+                    {e.tick} gt · #{e.order} · {phaseTag(e.phase)}
+                  </b>
+                  <span>
+                    {label('minecraft:' + e.id)} · {kinds[e.kind]} · {e.detail}
+                  </span>
+                  <small>
+                    {e.from && '(' + xyz(e.from) + ') → '}
+                    {e.via && '(' + xyz(e.via) + ') → '}({xyz(e.pos)})
+                  </small>
+                  {e.inputs && (
+                    <small>
+                      检查时邻位供电 ·{' '}
+                      {e.inputs
+                        .map((x) => (x.qc ? 'QC ' : '') + '(' + xyz(x.pos) + ') ' + x.level)
+                        .join(' / ') || '无'}
+                    </small>
+                  )}
+                </button>
+              ))}
+            </div>
+            {path.feedback !== undefined && (
+              <button
+                onClick={() => {
+                  if (expanded && active > path.feedback!) {
+                    setActive(0)
+                    mark(target)
+                  }
+                  expand(!expanded)
+                }}
+              >
+                {expanded ? '折叠可能的反馈' : '可能的反馈 · 展开更早记录'}
+              </button>
+            )}
+            {!folded && (
+              <small role="status">
+                {stops[path.stop]} · {steps?.length} 步
+              </small>
+            )}
+          </>
+        ))}
+    </div>
+  )
+}
 
 export function MicroPanel({ run, selected, stage, label }: Params) {
   const { ready, running, tick } = useSyncExternalStore(run.subscribe, run.snapshot)
@@ -155,8 +294,7 @@ export function MicroPanel({ run, selected, stage, label }: Params) {
     else if (delta + active.offsetHeight > node.clientHeight)
       node.scrollTop += delta + active.offsetHeight - node.clientHeight
   }, [step])
-  const show = (e: MicroEvent) => {
-    pick(e.order)
+  const mark = (e: MicroEvent) => {
     const part = e.entity
       ? e.index < 0
         ? run.drops[~e.index]
@@ -171,6 +309,10 @@ export function MicroPanel({ run, selected, stage, label }: Params) {
         offset: undefined,
         hidden: false,
       })
+  }
+  const show = (e: MicroEvent) => {
+    pick(e.order)
+    mark(e)
   }
   const clear = () => {
     pick(undefined)
@@ -345,6 +487,16 @@ export function MicroPanel({ run, selected, stage, label }: Params) {
                 <div>
                   到期 {event.due} gt · 优先级 {event.priority} · 入队序号 {event.sequence}
                 </div>
+              )}
+              {deep && (
+                <TriggerPath
+                  key={selected + '-' + event.order}
+                  run={run}
+                  label={label}
+                  selected={selected}
+                  target={event}
+                  mark={mark}
+                />
               )}
             </div>
           )}

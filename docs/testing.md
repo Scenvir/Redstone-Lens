@@ -9,10 +9,27 @@
 ```powershell
 npm ci
 npm test
+npm run test:vanilla
 npm run build
 ```
 
 生成的 `dist/Redstone-Lens.html` 可单独复制。开发依赖和构建工具只在编译与测试时使用。前端采用 TypeScript、React、Three.js 和 fflate。构建时将运行所需的代码、样式和第三方许可一起写入 HTML。
+
+### 原版采样差分
+
+`npm run test:vanilla` 分别以 Java 版 1.21.4、26.4 的规则运行 1,904 个固定种子电路，逐刻比较每版 229,752 组读数、计划刻队列及 84 组交接电路的刻内边沿。基准来自隔离原版服务端的既有采样，CI 离线读取 `tests/vanilla/observations.json.gz`。两版在这些采样点上的记录相同，按摘要去重保存。结果只覆盖这些电路和被观察的字段。
+
+每版目前有 1,900 例完全吻合。四例宽屋顶下的阳光探测器从第 20 gt 起有已知偏差，详见 `tests/vanilla/check.mjs` 中的具体读数对。修好后可直接通过。新偏差会让命令失败，`test-output/vanilla.json` 记录每个失败电路最早出现偏差的游戏刻、坐标、预期与实际值。
+
+维护采样时，可用 `node tests/vanilla/import.mjs <原版采样目录>` 导入每版的元数据 JSON、连线形状 `-links.tsv`、刻末状态及队列 `-trace.tsv`、边沿 `-micro.tsv`。导入前核对 `cases.mjs` 生成的电路摘要。只收录数值、连线、摘要及版本号。日常测试无需游戏文件。
+
+### 自动构建与发布
+
+每次推送到 `main` 都会运行单元测试、原版差分、构建、浏览器验收和离线 ZIP 检查。在 Actions → Build Redstone Lens → 对应运行 → Artifacts 中下载 `Redstone-Lens-<提交号>`（HTML、ZIP 和 SHA-256 清单）及 `reports-<提交号>`。开发包可能沿用上一版的版本号，按提交号区分。
+
+发布时先同步更新 `package.json`、锁文件、指南中的版本号和示例文件名，再推送与版本一致的正式标签 `vX.Y.Z`。标签构建也需通过全部验收。只有发布任务有写权限，它下载同次构建产物，复核 SHA-256 后创建 GitHub Release。已有 Release 不会被覆盖。
+
+### 浏览器测试
 
 可选的浏览器测试需要 Playwright 对应的 Chromium。可设置 `CHROMIUM_PATH` 指向已安装的 Chromium 可执行文件，或先执行 `npx playwright-core install chromium`。
 

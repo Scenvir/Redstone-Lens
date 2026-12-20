@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc && node build.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:vanilla": "node tests/vanilla/check.mjs",
     "smoke": "node tests/smoke.mjs",
     "accept": "node tests/candidate.mjs",
     "stability": "node tests/stability.mjs",

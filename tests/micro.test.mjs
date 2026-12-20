@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { traceTick } from '../src/micro-replay.ts'
-import { MicroLog, traceLimit } from '../src/micro.ts'
+import { MicroLog, traceLimit, causeDepth, causeWindow } from '../src/micro.ts'
 import { Circuit } from '../src/simulator.ts'
 import { rules } from '../src/compatibility.ts'
 import { bodySpecs } from '../src/motion.ts'
@@ -38,6 +38,117 @@ const input = (index, tick = 0, control = 'toggle', value = 0) => ({
 const trace = (cells, tick, actions = [], rest = {}) =>
   traceTick({ type: 'micro', cells, actions, bodies: [], tick, options: {}, deep: true, ...rest })
     .events
+
+test('same-gt handoff separates ordered notifications from overlapping power, even without writes', () => {
+  const cells = [lever([0, 0, 0]), block('redstone_lamp', [1, 0, 0]), lever([2, 0, 0])]
+  for (const [a, b] of [
+    [0, 2],
+    [2, 0],
+  ]) {
+    const q = {
+      cells,
+      actions: [a, b, a].map((i) => input(i, 1)),
+      tick: 1,
+      deep: true,
+      options: {},
+      bodies: [],
+      probes: [1],
+      phase: 'input',
+    }
+    const events = traceTick(q).events.filter((e) => e.index === 1)
+    assert.deepEqual(
+      events.map((e) => e.kind),
+      ['nc', 'write', 'nc', 'nc'],
+    )
+    const paths = events
+      .filter((e) => e.kind === 'nc')
+      .map((e) => traceTick({ ...q, causeOrder: e.order }).path)
+    assert.deepEqual(
+      paths.map((p) => p.steps.at(-1).index),
+      [a, b, a],
+    )
+    assert.deepEqual(
+      paths.map((p) => p.steps[0].inputs.map((s) => [s.pos[0], s.level]).sort()),
+      [
+        [[a, 15]],
+        [
+          [0, 15],
+          [2, 15],
+        ],
+        [[b, 15]],
+      ],
+    )
+    assert.ok(paths.every((p) => p.stop === 'input' && p.feedback === undefined))
+    assert.deepEqual(
+      traceTick({ ...q, causeOrder: events[1].order }).path.steps[1].inputs,
+      paths[0].steps[0].inputs,
+    )
+  }
+})
+
+test('a piston keeps QC after its direct input falls within the same tick', () => {
+  const cells = [
+    lever([0, 0, 0]),
+    block('piston', [1, 0, 0], { facing: 'east', extended: 'false' }),
+    block('redstone_block', [2, 1, 0]),
+  ]
+  const q = {
+    cells,
+    actions: [input(0, 1), input(0, 1)],
+    tick: 1,
+    deep: true,
+    options: {},
+    bodies: [],
+  }
+  const reads = traceTick(q)
+    .events.filter((e) => e.index === 1 && e.kind === 'nc')
+    .map((e) => traceTick({ ...q, causeOrder: e.order }).path.steps[0].inputs)
+  const qc = { pos: [2, 1, 0], level: 15, qc: true }
+  assert.deepEqual(reads, [[{ pos: [0, 0, 0], level: 15 }, qc], [qc]])
+})
+
+test('an observer clock folds across ticks but retains earlier cycles back to the recording window', () => {
+  const cells = ['east', 'west'].map((facing, i) => block('observer', [i, 0, 0], { facing }))
+  const q = {
+    cells,
+    actions: [input(0)],
+    tick: 22,
+    deep: true,
+    options: {},
+    bodies: [],
+    probes: [0],
+  }
+  const event = traceTick(q).events.find((e) => e.kind === 'write' && e.index === 0)
+  const { steps, feedback, stop } = traceTick({ ...q, causeOrder: event.order }).path
+  assert.equal(stop, 'window')
+  assert.equal(steps.at(-1).tick, q.tick - causeWindow)
+  assert.ok(feedback > 0 && feedback < steps.length - 1)
+  assert.ok(steps[feedback].tick < steps[0].tick)
+  assert.ok(steps.some((e) => e.kind === 'pp' && e.index === 1))
+  assert.ok(
+    steps.every(
+      (e, i) =>
+        !i ||
+        e.tick < steps[i - 1].tick ||
+        (e.tick === steps[i - 1].tick && e.order < steps[i - 1].order),
+    ),
+  )
+})
+
+test('deep same-tick writes stop at the step limit and overwritten parents never alias newer events', () => {
+  const log = new MicroLog({ tick: 1, deep: true, causeOrder: 80 })
+  log.cells = [lever([0, 0, 0])]
+  for (let i = 0; i < 80; i++) log.current = log.block(0, 'write', 'same')
+  assert.equal(log.result.path.stop, 'depth')
+  assert.equal(log.result.path.steps.length, causeDepth)
+  assert.equal(log.result.path.feedback, undefined)
+  const crowded = new MicroLog({ tick: 1, deep: true, causeOrder: 33000 })
+  crowded.cells = log.cells
+  crowded.current = crowded.block(0, 'input', 'old')
+  for (let i = 1; i < 33000; i++) crowded.block(0, 'nc', 'sibling')
+  assert.equal(crowded.result.path.stop, 'capacity')
+  assert.equal(crowded.result.path.steps.length, 1)
+})
 
 test('registered TE order distinguishes early and late hopper feeds, even on the same tick', () => {
   for (const first of [true, false]) {
