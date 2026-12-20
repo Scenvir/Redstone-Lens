@@ -11,7 +11,10 @@ export function glassTransparency(value: unknown = preference('glassTransparency
     : defaultTransparency
 }
 export const glassBlock = (k: string) => /^(?:(?:tinted|[a-z_]+_stained)_)?glass(?:_pane)?$/.test(k)
-export const foliage = (k: string) => k.endsWith('_leaves')
+// Dense perforated textures benefit from isolated mip levels. Sparse single
+// lines (bars, vines, etc.) would disappear at the alpha cutoff if averaged.
+export const filteredCutout = (k: string) =>
+  k.endsWith('_leaves') || k === 'scaffolding' || k.endsWith('copper_grate')
 
 // Downsample isolated 32 × 32 tiles, ending at one texel per tile. The main
 // atlas has non-aligned gutters and sheets that must never bleed into a leaf.

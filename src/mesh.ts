@@ -1,4 +1,4 @@
-import { applyGlass, glassBlock, foliage, GlassOrder, SurfaceAtlas } from './surfaces.ts'
+import { applyGlass, glassBlock, filteredCutout, GlassOrder, SurfaceAtlas } from './surfaces.ts'
 import { previewFaces } from './limits.ts'
 import { boatTexture, panels } from './entity-model.ts'
 import { chestModel } from './chest.ts'
@@ -123,9 +123,9 @@ for (let i = 0; i < chunkFaces; i++)
 const opaque = 0,
   blended = 1,
   ghost = 2,
-  leaves = 3,
+  cutout = 3,
   glass = 4,
-  dimLeaves = 5,
+  dimCutout = 5,
   dimGlass = 6
 const batchTypes = 7
 
@@ -192,8 +192,8 @@ class Chunk {
   finish(scene: T.Group, map: T.Texture | null, type: number, background: number) {
     const n = this.parts.length
     const isGlass = type === glass || type === dimGlass
-    const isLeaf = type === leaves || type === dimLeaves
-    const dim = type === ghost || type === dimGlass || type === dimLeaves
+    const isCutout = type === cutout || type === dimCutout
+    const dim = type === ghost || type === dimGlass || type === dimCutout
     const transparent = isGlass || dim || type === blended
     const g = new T.BufferGeometry()
     if (n * 8 < this.capacity * 7) {
@@ -213,9 +213,8 @@ class Chunk {
     const m = new T.MeshBasicMaterial({
       map,
       vertexColors: true,
-      // Adjacent leaves and glass share planes with their neighbours.
-      // Drawing their reverse faces fights the surface seen through a hole.
-      side: isGlass || isLeaf ? T.FrontSide : T.DoubleSide,
+      // Explicit front/back pairs must never compete at the same depth.
+      side: isGlass || isCutout ? T.FrontSide : T.DoubleSide,
       transparent,
       opacity: dim ? background : type === blended ? 0.36 : 1,
       depthWrite: !transparent,
@@ -325,7 +324,7 @@ export function assemble(
     if (!tile) missing?.add(path)
     return tile
   }
-  type Cell = { batches: Chunk[][]; size: number; leafCount: number; glassCount: number }
+  type Cell = { batches: Chunk[][]; size: number; cutoutCount: number; glassCount: number }
   const cells = new Map<string, Cell>()
   let initial = 1024
   let batches: Chunk[][]
@@ -338,11 +337,11 @@ export function assemble(
     const key = cells.size >= 512 && !cells.has(cell) ? '' : cell
     let local = cells.get(key)
     if (!local) {
-      local = { batches: [], size: 0, leafCount: 0, glassCount: 0 }
+      local = { batches: [], size: 0, cutoutCount: 0, glassCount: 0 }
       cells.set(key, local)
     }
     local.size++
-    if (foliage(part.id)) local.leafCount++
+    if (filteredCutout(simple(part.id))) local.cutoutCount++
     else if (part.id.includes('glass')) local.glassCount++
     return local
   })
@@ -371,7 +370,7 @@ export function assemble(
   ) => {
     if (++count + (shared?.faces ?? 0) > previewFaces)
       throw new FaceLimitError('可见几何过多，超过 160 万个面。请缩小剖切范围或分区导出。')
-    const detail = tile && type >= leaves ? pack?.surfaces?.tile(tile) : undefined
+    const detail = tile && type >= cutout ? pack?.surfaces?.tile(tile) : undefined
     if (detail) detailed = true
     else if (tile) textured = true
     const batch = (batches[type + (detail ? 2 * batchTypes : tile ? batchTypes : 0)] ??= [])
@@ -410,10 +409,10 @@ export function assemble(
         ? dim
           ? dimGlass
           : glass
-        : !entity && foliage(k)
+        : !entity && filteredCutout(k)
           ? dim
-            ? dimLeaves
-            : leaves
+            ? dimCutout
+            : cutout
           : dim
             ? ghost
             : /water|bubble_column|slime_block|honey_block|portal/.test(k)
@@ -421,8 +420,8 @@ export function assemble(
               : opaque
     if (spatial) {
       const estimate =
-        type === leaves || type === dimLeaves
-          ? local.leafCount * 6
+        type === cutout || type === dimCutout
+          ? local.cutoutCount * 6
           : type === glass || type === dimGlass
             ? local.glassCount * 6
             : local.size * 8
@@ -534,14 +533,20 @@ export function assemble(
         // Vanilla dust and rails include mirrored faces for a single paper-thin
         // surface. DoubleSide already renders its back. Drawing both gives
         // equal-depth fragments with conflicting lighting.
-        if (
-          element &&
+        const opposite = element?.faces?.[sides[side ^ 1]]
+        const thickness = Math.abs(hi[side >> 1] - lo[side >> 1])
+        const merged =
+          opposite &&
           (k === 'redstone_wire' || rail) &&
-          side & 1 &&
-          lo[side >> 1] === hi[side >> 1] &&
-          element.faces[sides[side ^ 1]]?.texture === face.texture
-        )
-          continue
+          thickness === 0 &&
+          opposite.texture === face.texture
+        if (merged && side & 1) continue
+        // Paired sheets (ladders, plants, bars) may have different UVs or
+        // textures on each side. Keep both, but rasterize each only from its
+        // own side. Some packs separate the planes by a fraction of a texel.
+        const paired = !merged && opposite && (thickness <= 1 / 16 || model.innerFaces)
+        const faceType =
+          paired && (type === opaque || type === ghost) ? (dim ? dimCutout : cutout) : type
         dir.fromArray(normals[side])
         if (bodyPos && bodyRot) dir.applyQuaternion(bodyRot)
         dir.applyQuaternion(local).applyQuaternion(rotation)
@@ -585,7 +590,7 @@ export function assemble(
         const light =
           0.63 + 0.42 * (element?.shade_direction_override === 'up' ? lamp.y : dir.dot(lamp))
         shade.multiplyScalar(light * (tile ? 1.12 : 1))
-        emit(part, side, type, tile, uv, Math.round((face?.rotation ?? 0) / 90))
+        emit(part, side, faceType, tile, uv, Math.round((face?.rotation ?? 0) / 90))
       }
     }
     const chest = pack && chestModel(part)

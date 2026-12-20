@@ -13,7 +13,7 @@ if (!jar) throw Error('Pass a local Java client JAR')
 // touching the observer omitted. It cannot be seen from these viewpoints.
 const assets = unzipSync(readFileSync(jar), {
   filter: ({ name }) =>
-    /^assets\/minecraft\/(blockstates|models\/block|textures\/block)\/(stone|white_stained_glass|glass|oak_leaves|observer(?:_[a-z_]+)?|leaves|cube_all|cube|block)\.(png|json)$/.test(
+    /^assets\/minecraft\/(blockstates|models\/block|textures\/block)\/(stone|white_stained_glass|glass|oak_leaves|observer(?:_[a-z_]+)?|scaffolding(?:_[a-z_]+)?|leaves|cube_all|cube|block)\.(png|json)$/.test(
       name,
     ),
 })
@@ -24,11 +24,25 @@ const pack = (name) => ({
 })
 const full = pack('local')
 const path = 'assets/minecraft/models/block/leaves.json'
-const model = JSON.parse(strFromU8(assets[path]))
+const originalLeaves = assets[path]
+const model = JSON.parse(strFromU8(originalLeaves))
 assert.ok(model.elements[0].faces.north)
 delete model.elements[0].faces.north
 assets[path] = strToU8(JSON.stringify(model))
 const reference = pack('reference')
+assets[path] = originalLeaves
+// From above, each tread must look identical with its underside removed.
+for (const variant of ['stable', 'unstable']) {
+  const key = 'assets/minecraft/models/block/scaffolding_' + variant + '.json'
+  const model = JSON.parse(strFromU8(assets[key]))
+  const panels = model.elements.filter(
+    (e) => e.faces.up && e.faces.down && e.to[1] - e.from[1] < 0.02,
+  )
+  assert.equal(panels.length, variant === 'stable' ? 1 : 2)
+  for (const e of panels) delete e.faces.down
+  assets[key] = strToU8(JSON.stringify(model))
+}
+const treads = pack('treads')
 const block = (id, z, state = {}) => ({
   id: 'minecraft:' + id,
   pos: [0, 0, z],
@@ -45,6 +59,14 @@ const glass = fixture({
   name: 'Glass',
   max: [0, 0, 1],
   parts: [observer, block('white_stained_glass', 1)],
+})
+const platform = fixture({
+  name: 'Scaffolding',
+  max: [8, 0, 8],
+  parts: Array.from({ length: 81 }, (_, i) => ({
+    ...block('scaffolding', 0, { bottom: String(!!(i % 2)), distance: '0', waterlogged: 'false' }),
+    pos: [i % 9, 0, Math.floor(i / 9)],
+  })),
 })
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
@@ -192,7 +214,80 @@ try {
       clean[0].green,
     )
     assert.ok(clean[0].green > 100 && clean[0].visible > 2000)
+    await open(platform)
+    const inspectTreads = async (source) => {
+      await open(source, 1)
+      await click('俯视')
+      await click('漫游')
+      await p.locator('.reticle').waitFor()
+      const frames = []
+      for (const steps of [0, 20, 20]) {
+        // Deterministic vertical travel at 8 blocks/s, independent of GPU speed.
+        await p.evaluate((n) => {
+          let now = performance.now()
+          performance.now = () => now
+          try {
+            for (let i = 0; i < n; i++) {
+              document.body.dispatchEvent(
+                new KeyboardEvent('keydown', { code: 'Space', bubbles: true }),
+              )
+              now += 100
+              document.body.dispatchEvent(
+                new KeyboardEvent('keyup', { code: 'Space', bubbles: true }),
+              )
+            }
+          } finally {
+            delete performance.now
+          }
+        }, steps)
+        await pause()
+        for (const [x, y] of [
+          [0, 0],
+          [9, 12],
+          [-6, -5],
+          [-3, -7],
+        ]) {
+          if (x || y) await angle(x, y)
+          frames.push(
+            await canvas.evaluate(
+              (c, [ref, i]) => {
+                const gl = c.getContext('webgl2')
+                const size = 96
+                const pixels = new Uint8Array(size * size * 4)
+                gl.readPixels(
+                  Math.floor((c.width - size) / 2),
+                  Math.floor((c.height - size) / 2),
+                  size,
+                  size,
+                  gl.RGBA,
+                  gl.UNSIGNED_BYTE,
+                  pixels,
+                )
+                if (gl.isContextLost() || gl.getError()) throw Error('WebGL error')
+                if (!ref) window.samples[i] = pixels
+                let changed = 0,
+                  gold = 0
+                for (let j = 0; j < pixels.length; j += 4) {
+                  if (Math.abs(window.samples[i][j] - pixels[j]) > 8) changed++
+                  if (pixels[j] > pixels[j + 2] + 40) gold++
+                }
+                return { changed, gold }
+              },
+              [source === treads, frames.length],
+            ),
+          )
+        }
+      }
+      await p.keyboard.press('f')
+      await idle()
+      return frames
+    }
+    await inspectTreads(full)
+    const treadCheck = await inspectTreads(treads)
+    console.log(file, 'scaffold underside pixels', treadCheck.map((f) => f.changed).join(','))
+    assert.ok(treadCheck.every((f) => f.gold > 1000))
     if (file !== baseline) {
+      assert.ok(treadCheck.every((f) => f.changed === 0))
       assert.ok(
         clean.every((r) => r.different === 0),
         'leaf back faces must not appear through the holes',

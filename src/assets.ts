@@ -1,4 +1,4 @@
-import { SurfaceAtlas, foliage, glassBlock } from './surfaces.ts'
+import { SurfaceAtlas, filteredCutout, glassBlock } from './surfaces.ts'
 import { chestModel } from './chest.ts'
 import { itemId } from './catalog.ts'
 import { boatTexture } from './entity-model.ts'
@@ -229,8 +229,14 @@ export class Pack {
     const json = this.json('models/' + name)
     if (!json) return null
     const parent = json.parent ? this.model(simple(json.parent), depth + 1) : null
+    const elements = json.elements ?? parent?.elements ?? []
     const result = {
-      elements: json.elements ?? parent?.elements ?? [],
+      elements,
+      // Spawners and vaults include a second, inside-out shell. Both shells
+      // supply their own visible side even when their depths round together.
+      innerFaces: elements.some((e: any) =>
+        e.from?.some((v: number, axis: number) => v > e.to?.[axis]),
+      ),
       textures: { ...parent?.textures, ...json.textures },
     }
     this.models.set(name, result)
@@ -442,7 +448,7 @@ export class Pack {
         else if ('triggered' in p.state) add({ triggered: String(p.state.triggered !== 'true') })
         else if ('power' in p.state) add({ power: p.state.power === '0' ? '15' : '0' })
       }
-      const detail = foliage(simple(p.id)) || glassBlock(simple(p.id))
+      const detail = filteredCutout(simple(p.id)) || glassBlock(simple(p.id))
       for (const variant of variants)
         for (const { model } of this.shape(variant))
           for (const e of model.elements)

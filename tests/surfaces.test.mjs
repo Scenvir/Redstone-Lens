@@ -96,6 +96,47 @@ test('single-sided leaves do not compete with the solid at the shared boundary',
   clear(group)
 })
 
+test('paired sheets keep one hit per side and the correct face, even in x-ray mode', () => {
+  for (const [id, axis, front, back, thickness] of [
+    ['scaffolding', 1, 'up', 'down', 0.01],
+    ['mangrove_roots', 2, 'south', 'north', 0.002],
+    ['sunflower', 0, 'east', 'west', 0],
+    ['ladder', 2, 'south', 'north', 0],
+    ['iron_bars', 0, 'east', 'west', 0],
+  ]) {
+    const from = [0, 0, 0],
+      to = [16, 16, 16]
+    from[axis] = 8 - thickness
+    to[axis] = 8
+    const faces = { [front]: { texture: 'a' }, [back]: { texture: 'b' } }
+    const model = { elements: [{ from, to, faces }] }
+    const pack = {
+      shape: () => [{ x: 0, y: 0, model }],
+      texture: (_, ref) => ref,
+      images: new Map([
+        ['a', [1, 1, 32, 32]],
+        ['b', [1025, 1, 32, 32]],
+      ]),
+    }
+    for (const xray of [false, true]) {
+      const group = new Group()
+      const part = block(id, 0)
+      assemble(group, [part], { ...all, xray }, pack)
+      const mesh = meshAt(group, part)
+      assert.equal(mesh.material.depthWrite, !xray)
+      for (const side of [-1, 1]) {
+        // Avoid both diagonals so the ray never hits a shared triangle edge.
+        const origin = new Vector3(0.3, 0.4, 0.53).setComponent(axis, side * 2)
+        const direction = new Vector3().setComponent(axis, -side)
+        const hits = new Raycaster(origin, direction).intersectObjects(group.children)
+        assert.equal(hits.length, 1, id)
+        assert.equal(hits[0].uv.x < 0.5, side === 1, id)
+      }
+      clear(group)
+    }
+  }
+})
+
 test('glass order is stable during rotation, changes across the object and preserves hit ownership', () => {
   const front = block('glass', 0, 0, 4),
     back = block('black_stained_glass', 0, 0, 0)
