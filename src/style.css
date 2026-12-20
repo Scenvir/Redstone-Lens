@@ -1365,6 +1365,11 @@ select {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.newProject .editModes,
+.newProject .editActions {
+  flex-wrap: wrap;
+}
+.newProject .editModes button,
 .newProject .editActions button {
   padding-inline: 5px;
   font-size: 13px;

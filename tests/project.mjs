@@ -65,6 +65,12 @@ try {
   await click('新建')
   await p.setViewportSize({ width: 375, height: 812 })
   await layout()
+  // Some Linux fallback fonts make the three size presets wider than the dialog.
+  const wider = await p.addStyleTag({
+    content: '.newProject .editModes button { letter-spacing: 3px }',
+  })
+  await layout()
+  await wider.evaluate((style) => style.remove())
   await p.setViewportSize({ width: 1366, height: 900 })
   await fill('投影名称', '空白🔧.litematic')
   await fill('作者', '离线测试')
