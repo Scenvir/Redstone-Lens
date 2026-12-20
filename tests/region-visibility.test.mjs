@@ -244,7 +244,7 @@ test('the background cache follows camera, glass, resolution and redraws without
   layer.dispose()
 })
 
-test('RC6 and RC7 region resolutions and entity movement replay unmodified after the viewer update', async () => {
+test('RC6, RC7 and 1.0.0 region resolutions and entity movement replay unmodified after the viewer update', async () => {
   const file = regions()
   const edits = [
     { op: 'deduplicate' },
@@ -262,10 +262,10 @@ test('RC6 and RC7 region resolutions and entity movement replay unmodified after
     },
   ]
   const bytes = await encodeRecording(file.name, file.buffer, record(edits))
-  for (const version of ['1.0.0-rc.6', '1.0.0-rc.7']) {
+  for (const version of ['1.0.0-rc.6', '1.0.0-rc.7', '1.0.0']) {
     const result = await decodeRecording(asVersion(bytes, version))
     assert.equal(result.version, version)
     assert.deepEqual(result.scene, edited(decode(file.buffer, file.name), edits))
   }
-  await assert.rejects(decodeRecording(asVersion(bytes, '1.1.0')), /版本不支持/)
+  await assert.rejects(decodeRecording(asVersion(bytes, '9.9.9')), /版本不支持/)
 })

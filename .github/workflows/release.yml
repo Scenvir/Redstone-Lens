@@ -77,4 +77,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "Redstone Lens $GITHUB_REF_NAME" \
+            --notes "浏览器用户可单独下载 Redstone-Lens.html。ZIP 包含脚本接口、命令行、类型声明、中文指南和练习回放。解压后用 Node.js 24 运行 example.mjs 即可试用。" \
             Redstone-Lens.html Redstone-Lens-*.zip Redstone-Lens-*.sha256

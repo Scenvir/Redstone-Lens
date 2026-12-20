@@ -999,11 +999,30 @@ export class Stage {
     this.render()
     return this.built!.fallback
   }
-  markTrace(p: Part) {
+  markTrace(p: Part, points: Vec[] = []) {
     const prior = this.selected
+    const boxes = new Map<string, T.Box3Helper>()
+    for (const point of points) {
+      const key = point.join()
+      if (key === p.pos.join() || boxes.has(key)) continue
+      const min = new T.Vector3(...point)
+      const box = new T.Box3Helper(
+        new T.Box3(min, min.clone().addScalar(1)).expandByScalar(0.025),
+        0x00af92,
+      )
+      box.renderOrder = 9
+      ;(box.material as T.LineBasicMaterial).depthTest = false
+      this.scene.add(box)
+      boxes.set(key, box)
+    }
     this.mark(p, true)
     return () => {
+      for (const box of boxes.values()) {
+        this.scene.remove(box)
+        box.dispose()
+      }
       if (this.selected === p) this.mark(prior)
+      else if (boxes.size) this.render()
     }
   }
   mark(p?: Part, focus = false) {

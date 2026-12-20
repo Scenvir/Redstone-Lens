@@ -13,7 +13,7 @@ import {
   type BudState,
   type SimulationOptions,
 } from './circuit.ts'
-import type { MicroLog, Phase } from './micro.ts'
+import type { MicroLog, Phase, Supply } from './micro.ts'
 import type { Props, Vec } from './litematic.ts'
 import { directions as names, pistonLayout, planPiston, shift, wetPayload } from './pistons.ts'
 import { MotionWorld, type BodySpec } from './motion.ts'
@@ -55,7 +55,14 @@ export class Circuit {
   conductor: Uint8Array
   power: Uint8Array
   tick = 0
-  onWrite?: (index: number, before: number, after: number, props: Props, detail?: string) => void
+  onWrite?: (
+    index: number,
+    before: number,
+    after: number,
+    props: Props,
+    detail?: string,
+    inputs?: Supply[],
+  ) => void
   private index = new Map<string, number>()
   private pistonChecks = new Map<number, boolean | { extend: boolean; cause: number }>()
   private watchPower = new Set<number>()
@@ -97,19 +104,22 @@ export class Circuit {
     this.micro = log
     log.cells = this.cells
     log.phase = this.phase
+    if (log.result.probe) log.result.probe.initial = this.power[log.probeIndex!]
     if (this.world) this.world.micro = log
     if (this.transport) this.transport.micro = log
-    this.onWrite = (index, before, after, props, detail) => {
+    this.onWrite = (index, before, after, props, detail, inputs) => {
       const state =
         before === after
           ? Object.entries(props)
               .map(([k, v]) => k + '=' + v)
               .join(', ')
           : before + ' → ' + after
-      const id = log.block(
+      const id = log.write(
         index,
-        'write',
+        before,
+        after,
         detail ? detail + (before !== after ? ' · ' + state : '') : state,
+        inputs,
       )
       if (id && Object.keys(props).length) log.current = id
     }
@@ -421,7 +431,8 @@ export class Circuit {
   }
   private checkBuds() {
     for (const i of this.watchPower) {
-      const signal = this.moving.has(i) ? 0 : this.pistonSignal(i)
+      const inputs: Supply[] | undefined = this.micro?.tracing(i) ? [] : undefined
+      const signal = this.moving.has(i) ? 0 : this.pistonSignal(i, inputs)
       const waiting =
         !!signal !== !!this.power[i] &&
         !this.moving.has(i) &&
@@ -439,6 +450,7 @@ export class Circuit {
           this.power[i],
           {},
           signal ? 'BUD 有电待更新' : 'BUD 失电待更新',
+          inputs,
         )
     }
     this.watchPower.clear()
@@ -623,28 +635,36 @@ export class Circuit {
       return !strong || (this.cells[i].id.endsWith('_pressure_plate') && dir === DOWN) ? v : 0
     return 0
   }
-  private conducted(i: number, forWire: boolean) {
+  private conducted(i: number, forWire: boolean, inputs?: Supply[], extra?: Partial<Supply>) {
     if (this.moving.has(i)) return 0
     let max = 0
     for (let d = 0; d < 6; d++) {
       const j = this.near(i, d)
-      if (j >= 0) max = Math.max(max, this.output(j, d ^ 1, forWire || this.kind[j] !== 'wire'))
+      if (j < 0) continue
+      const power = this.output(j, d ^ 1, forWire || this.kind[j] !== 'wire')
+      if (inputs && power)
+        this.micro!.supply(inputs, j, power, { ...extra, via: [...this.cells[i].pos] })
+      max = Math.max(max, power)
     }
     return max
   }
-  private read(i: number, d: number, dust = false) {
+  private read(i: number, d: number, dust = false, inputs?: Supply[], extra?: Partial<Supply>) {
     const j = this.near(i, d)
     if (j < 0 || this.moving.has(j)) return 0
-    if (dust && this.kind[j] === 'wire') return d < 4 ? Math.max(0, this.power[j] - 1) : 0
-    return Math.max(this.output(j, d ^ 1), this.conductor[j] ? this.conducted(j, dust) : 0)
+    const direct =
+      dust && this.kind[j] === 'wire'
+        ? d < 4
+          ? Math.max(0, this.power[j] - 1)
+          : 0
+        : this.output(j, d ^ 1)
+    if (inputs && direct) this.micro!.supply(inputs, j, direct, extra)
+    return Math.max(direct, this.conductor[j] ? this.conducted(j, dust, inputs, extra) : 0)
   }
   private inputPower(i: number, dust = false) {
     let p = 0
     const inputs = this.micro?.sample(i)
     for (let d = 0; d < 6 && (p < 15 || inputs); d++) {
-      const signal = this.read(i, d, dust)
-      if (inputs && signal)
-        inputs.push({ pos: [...this.cells[this.near(i, d)].pos], level: signal })
+      const signal = this.read(i, d, dust, inputs)
       p = Math.max(p, signal)
     }
     if (dust) {
@@ -653,45 +673,69 @@ export class Circuit {
         // A transparent support (glass, top slab) only transmits uphill.
         if (above && !this.solidAt(this.near(wire, DOWN))) continue
         const signal = this.power[wire] - 1
-        if (inputs && signal > 0) inputs.push({ pos: [...this.cells[wire].pos], level: signal })
+        if (inputs && signal > 0) this.micro!.supply(inputs, wire, signal)
         p = Math.max(p, signal)
       }
     }
     return p
   }
-  private rear(i: number) {
+  private rear(i: number, inputs?: Supply[]) {
     const d = this.facing[i],
       j = this.near(i, d)
     if (j < 0 || this.moving.has(j)) return 0
     const value = this.kind[j] === 'wire' ? this.power[j] : this.read(i, d)
-    if (this.kind[i] !== 'comparator') return value
-    if (this.kind[j] === 'detector') return this.cartSignals.get(j) ?? 0
-    if (this.cells[j].analog !== undefined) return level(this.cells[j].analog!)
-    if (value < 15 && this.conductor[j]) {
-      const behind = this.near(j, d)
-      if (behind >= 0 && !this.moving.has(behind) && this.kind[behind] === 'detector')
-        return this.cartSignals.get(behind) ?? 0
-      if (behind >= 0 && !this.moving.has(behind) && this.cells[behind].analog !== undefined)
-        return level(this.cells[behind].analog!)
+    if (this.kind[i] === 'comparator') {
+      const source =
+        this.kind[j] === 'detector' || this.cells[j].analog !== undefined
+          ? j
+          : value < 15 && this.conductor[j]
+            ? this.near(j, d)
+            : -1
+      if (source >= 0 && !this.moving.has(source)) {
+        const analog =
+          this.kind[source] === 'detector'
+            ? (this.cartSignals.get(source) ?? 0)
+            : this.cells[source].analog
+        if (analog !== undefined) {
+          const v = level(analog)
+          if (inputs && v)
+            inputs.push({
+              pos: [...this.cells[source].pos],
+              level: v,
+              role: 'rear',
+              ...(source === j ? {} : { via: [...this.cells[j].pos] as Vec }),
+            })
+          return v
+        }
+      }
+    }
+    if (inputs && value) {
+      if (this.kind[j] === 'wire') this.micro!.supply(inputs, j, value, { role: 'rear' })
+      else this.read(i, d, false, inputs, { role: 'rear' })
     }
     return value
   }
-  private side(i: number) {
+  private side(i: number, inputs?: Supply[]) {
     const side = this.facing[i] < 2 ? 2 : 0
     let p = 0
     for (let d = side; d < side + 2; d++) {
       const j = this.near(i, d)
       if (j < 0 || this.moving.has(j)) continue
       const k = this.kind[j]
-      if (isDiode(k)) p = Math.max(p, this.output(j, d ^ 1))
-      if (this.kind[i] === 'comparator' && (k === 'source' || k === 'wire'))
-        p = Math.max(p, this.power[j])
+      const v = isDiode(k)
+        ? this.output(j, d ^ 1)
+        : this.kind[i] === 'comparator' && (k === 'source' || k === 'wire')
+          ? this.power[j]
+          : 0
+      if (inputs && v) this.micro!.supply(inputs, j, v, { role: 'side' })
+      p = Math.max(p, v)
     }
     return p
   }
   private compare(i: number) {
-    const rear = this.rear(i),
-      side = this.side(i)
+    const inputs = this.micro?.sample(i)
+    const rear = this.rear(i, inputs),
+      side = this.side(i, inputs)
     return this.cells[i].state.mode === 'subtract'
       ? Math.max(0, rear - side)
       : rear >= side
@@ -707,7 +751,8 @@ export class Circuit {
   private torchOn(i: number) {
     // Read only the signal emitted toward the torch by its support. Checking
     // every input of the support also picks up power through a second solid.
-    return !this.read(i, this.support[i])
+    const inputs = this.micro?.sample(i)
+    return !this.read(i, this.support[i], false, inputs, inputs ? { role: 'support' } : undefined)
   }
   private cellAt = (pos: Vec) => this.cells[this.at(pos)]
   private alignTrack(i: number, placed = false) {
@@ -745,28 +790,27 @@ export class Circuit {
   private at = (pos: Vec) => this.index.get(pos.join()) ?? -1
   // Quasi-connectivity is checked when the piston is notified. The space
   // above it can be air, so this check cannot rely on the six direct links.
-  private pistonSignal(i: number) {
-    const inputs = this.micro?.sample(i)
+  private pistonSignal(i: number, inputs?: Supply[]) {
     let signal = 0
     for (let d = 0; d < 6; d++) {
       if (this.kind[i] === 'piston' && d === this.facing[i]) continue
-      const power = this.read(i, d)
+      const power = this.read(i, d, false, inputs)
       if (!power) continue
       if (!inputs) return 2
-      inputs.push({ pos: [...this.cells[this.near(i, d)].pos], level: power })
       signal = 2
     }
     const above = shift(this.cells[i].pos, UP)
     for (let d = 0; d < DOWN; d++) {
       const j = this.at(shift(above, d))
       if (j < 0) continue
+      const direct = this.output(j, d ^ 1)
+      if (inputs && direct) this.micro!.supply(inputs, j, direct, { qc: true })
       const power = Math.max(
-        this.output(j, d ^ 1),
-        this.conductor[j] ? this.conducted(j, false) : 0,
+        direct,
+        this.conductor[j] ? this.conducted(j, false, inputs, inputs ? { qc: true } : undefined) : 0,
       )
       if (!power) continue
       if (!inputs) return 1
-      inputs.push({ pos: [...this.cells[j].pos], level: power, qc: true })
       if (!signal) signal = 1
     }
     return signal
@@ -1186,18 +1230,24 @@ export class Circuit {
         continue
       }
       this.watchPower.add(i)
-      const extend = !!this.pistonSignal(i)
+      const inputs: Supply[] | undefined = this.micro?.tracing(i) ? [] : undefined
+      const extend = !!this.pistonSignal(i, inputs)
       if (extend !== requested) {
-        this.micro?.block(i, 'cancel', 'BE · 供电复查不符')
+        this.micro?.checked(i, 'cancel', 'BE · 供电复查不符', inputs)
         continue
       }
       if (extend === !!this.power[i]) {
-        this.micro?.block(i, 'skip', 'BE · 已处于目标状态')
+        this.micro?.checked(i, 'skip', 'BE · 已处于目标状态', inputs)
         if (this.blocked.delete(i)) this.changed.add(i)
         continue
       }
       if (this.micro)
-        this.micro.current = this.micro.block(i, 'fire', extend ? 'BE · 伸出' : 'BE · 收回')
+        this.micro.current = this.micro.checked(
+          i,
+          'fire',
+          extend ? 'BE · 伸出' : 'BE · 收回',
+          inputs,
+        )
       const prev = this.motions.get(i)
       if (prev) {
         if (prev.status.action !== 'extend' || extend) continue
@@ -1271,7 +1321,7 @@ export class Circuit {
         s = this.cells[i].state,
         on = !!this.power[i]
       if (k === 'piston' || k === 'dispenser') {
-        const signal = this.pistonSignal(i)
+        const signal = this.pistonSignal(i, this.micro?.sample(i))
         this.watchPower.add(i)
         // A saved latch can disagree with direct power as well as QC power.
         // Only a real update (or an explicit placement refresh) should wake it.
@@ -1342,10 +1392,12 @@ export class Circuit {
         const p = this.inputPower(i, true)
         this.write(i, p, { power: String(p) })
       } else if (k === 'repeater') {
-        const locked = !!this.side(i)
+        const inputs = this.micro?.sample(i)
+        const locked = !!this.side(i, inputs)
+        if (inputs && locked) this.rear(i, inputs)
         if (locked !== (s.locked === 'true'))
           this.write(i, this.power[i], { locked: String(locked) })
-        if (!locked && on !== !!this.rear(i))
+        if (!locked && on !== !!this.rear(i, inputs))
           this.schedule(
             i,
             this.delay(i),
@@ -1447,7 +1499,9 @@ export class Circuit {
     } else if (action === 'release') {
       this.setSource(i, 0)
     } else if (k === 'repeater') {
-      if (this.side(i)) return
+      const inputs = this.micro?.sample(i)
+      if (inputs) this.rear(i, inputs)
+      if (this.side(i, inputs)) return
       if (action === 'rise') {
         this.write(i, 15, { powered: 'true' })
         if (!this.rear(i)) this.schedule(i, this.delay(i), 'fall', -2)
@@ -1651,6 +1705,20 @@ export class Circuit {
       this.pistonChecks = pending
     }
     this.checkBuds()
+  }
+  scheduledTicks() {
+    return { block: this.events.entries(), fluid: this.waterTicks.entries() }
+  }
+  entityReadings() {
+    return this.world?.entityReadings() ?? []
+  }
+  blockIndex(pos: Vec) {
+    // Small static circuits release their position index after wiring.
+    if (this.index.size) return this.at(pos)
+    return this.cells.findIndex((c) => !c.hidden && c.pos.every((v, k) => v === pos[k]))
+  }
+  canOperate(i: number) {
+    return !!this.cells[i] && !this.cells[i].hidden && !this.moving.has(i)
   }
   initialChecks() {
     return {

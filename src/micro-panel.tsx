@@ -14,11 +14,12 @@ import {
 import { simulationWorker, type Access } from './playback'
 import type { Stage } from './stage'
 import type { Vec } from './litematic'
+import { historyLimit } from './circuit'
 
 const order = Object.keys(stages) as Phase[]
 const tags = { load: '载入', fluid: '流体', input: '操作', check: '检查' }
 export const phaseTag = (p: Phase) => (p in tags ? tags[p as keyof typeof tags] : p)
-const xyz = (p: Vec) => p.map((x) => +x.toFixed(3)).join(', ')
+export const xyz = (p: Vec) => p.map((x) => +x.toFixed(3)).join(', ')
 const phaseTitle = (e: MicroEvent) => phaseTag(e.phase) + ' · ' + stages[e.phase]
 type Params = Pick<Access, 'run' | 'label'> & { selected: number; stage: Stage | null }
 
@@ -31,17 +32,61 @@ const stops = {
   unknown: '没有更早的触发记录',
 }
 
-function TriggerPath({
+type TraceProps = Pick<Params, 'run' | 'label' | 'selected'> & {
+  target: MicroEvent
+  mark: (event: MicroEvent, points?: Vec[]) => void
+}
+export function TriggerPath(props: TraceProps) {
+  const [visited, visit] = useState(false)
+  const [segments, setSegments] = useState<
+    { target: MicroEvent; selected: number; lookback: number }[]
+  >([])
+  const current = segments.at(-1) ?? {
+    target: props.target,
+    selected: props.selected,
+    lookback: causeWindow,
+  }
+  return (
+    <>
+      {!!segments.length && (
+        <button
+          onClick={() => {
+            props.mark(segments.at(-2)?.target ?? props.target)
+            setSegments(segments.slice(0, -1))
+          }}
+        >
+          返回上一段
+        </button>
+      )}
+      <TraceSegment
+        key={segments.length}
+        {...props}
+        {...current}
+        continued={visited}
+        more={(target, selected, lookback) => {
+          visit(true)
+          props.mark(target)
+          setSegments([...segments, { target, selected, lookback }])
+        }}
+      />
+    </>
+  )
+}
+function TraceSegment({
   run,
   label,
   selected,
   target,
   mark,
-}: Pick<Params, 'run' | 'label' | 'selected'> & {
-  target: MicroEvent
-  mark: (event: MicroEvent) => void
+  lookback,
+  continued,
+  more,
+}: TraceProps & {
+  lookback: number
+  continued: boolean
+  more: (target: MicroEvent, tick: number, lookback: number) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(continued)
   const [expanded, expand] = useState(false)
   const [path, setPath] = useState<CausePath>()
   const [error, fail] = useState('')
@@ -60,6 +105,7 @@ function TriggerPath({
         actions: base.actions.filter((a) => a.tick <= selected),
         deep: true,
         causeOrder: target.order,
+        lookback,
       }
       const w = (worker = simulationWorker())
       w.onmessage = ({ data }: MessageEvent<MicroResult>) => {
@@ -77,7 +123,7 @@ function TriggerPath({
       fail(String(e))
     }
     return () => worker?.terminate()
-  }, [run, selected, target, open, path])
+  }, [run, selected, target, open, path, lookback])
   const folded = !expanded && path?.feedback !== undefined
   const steps = path?.steps.slice(0, folded ? path.feedback! + 1 : undefined)
   return (
@@ -99,7 +145,7 @@ function TriggerPath({
         (error ? (
           <p role="alert">{error}</p>
         ) : !path ? (
-          <small role="status">正在回看至 {Math.max(0, selected - causeWindow)} gt…</small>
+          <small role="status">正在回看至 {Math.max(0, selected - lookback)} gt…</small>
         ) : (
           <>
             <small>从所选事件向前追踪，点选可定位。记录触发检查的更新，供电可能另有来源。</small>
@@ -110,7 +156,10 @@ function TriggerPath({
                   aria-pressed={active === i}
                   onClick={() => {
                     setActive(i)
-                    mark(e)
+                    mark(
+                      e,
+                      steps?.filter((s) => !s.entity).map((s) => s.pos),
+                    )
                   }}
                 >
                   <b>
@@ -127,7 +176,23 @@ function TriggerPath({
                     <small>
                       检查时邻位供电 ·{' '}
                       {e.inputs
-                        .map((x) => (x.qc ? 'QC ' : '') + '(' + xyz(x.pos) + ') ' + x.level)
+                        .map(
+                          (x) =>
+                            (x.qc
+                              ? 'QC '
+                              : x.role === 'rear'
+                                ? '后端 '
+                                : x.role === 'side'
+                                  ? '侧面 '
+                                  : x.role === 'support'
+                                    ? '附着面 '
+                                    : '') +
+                            '(' +
+                            xyz(x.pos) +
+                            ') ' +
+                            x.level +
+                            (x.via ? ' 经 (' + xyz(x.via) + ')' : ''),
+                        )
                         .join(' / ') || '无'}
                     </small>
                   )}
@@ -152,6 +217,18 @@ function TriggerPath({
                 {stops[path.stop]} · {steps?.length} 步
               </small>
             )}
+            {!folded &&
+              (path.stop === 'depth' || path.stop === 'window' || path.stop === 'capacity') &&
+              (path.steps.length > 1 || (path.stop === 'window' && lookback < historyLimit)) && (
+                <button
+                  onClick={() => {
+                    const last = path.steps.at(-1)!
+                    more(last, last.tick, path.stop === 'window' ? historyLimit : causeWindow)
+                  }}
+                >
+                  从末步继续向前
+                </button>
+              )}
           </>
         ))}
     </div>
@@ -294,7 +371,7 @@ export function MicroPanel({ run, selected, stage, label }: Params) {
     else if (delta + active.offsetHeight > node.clientHeight)
       node.scrollTop += delta + active.offsetHeight - node.clientHeight
   }, [step])
-  const mark = (e: MicroEvent) => {
+  const mark = (e: MicroEvent, points?: Vec[]) => {
     const part = e.entity
       ? e.index < 0
         ? run.drops[~e.index]
@@ -302,13 +379,16 @@ export function MicroPanel({ run, selected, stage, label }: Params) {
       : run.blocks[e.index]
     undo.current?.()
     if (part && stage)
-      undo.current = stage.markTrace({
-        ...part,
-        pos: e.pos,
-        id: 'minecraft:' + e.id,
-        offset: undefined,
-        hidden: false,
-      })
+      undo.current = stage.markTrace(
+        {
+          ...part,
+          pos: e.pos,
+          id: 'minecraft:' + e.id,
+          offset: undefined,
+          hidden: false,
+        },
+        points ?? e.inputs?.map((s) => s.pos),
+      )
   }
   const show = (e: MicroEvent) => {
     pick(e.order)

@@ -1,7 +1,10 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
-import { lensVersion } from '../src/recording.ts'
+import { lensVersion, encodeRecording, decodeRecording } from '../src/recording.ts'
+import { readFileSync } from 'node:fs'
+import { fixture } from './fixtures.mjs'
+import { decode } from '../src/litematic.ts'
 import './micro-demo.mjs'
 import './entity-interactions.mjs'
 import './water-pulses.mjs'
@@ -166,6 +169,97 @@ try {
   assert.equal(await steps.count(), folded)
   assert.equal(await steps.first().getAttribute('aria-pressed'), 'true')
   await at(17)
+  await click('返回更新列表')
+  for (let t = 19; t <= 23; t += 2) {
+    await click('+2 gt')
+    await at(t)
+  }
+  await p.evaluate(() => {
+    window.holdOnce = true
+  })
+  await click('探针历史')
+  await click('取消采集')
+  await click('重新采集')
+  await p.getByText(/观测周期 6 gt · 高 2 gt · 占空比 33.3%/).waitFor()
+  await p.getByLabel('查看历史刻').press('End')
+  await click('上个有记录的游戏刻')
+  await p.locator('.probeEvents button[data-kind=write]').first().click()
+  await click('追溯触发')
+  await click('可能的反馈 · 展开更早记录')
+  await click('从末步继续向前')
+  await p.getByText(/追溯到手动输入/).waitFor()
+  await click('返回上一段')
+  await btn('可能的反馈 · 展开更早记录').waitFor()
+  await at(23)
+  await click('返回更新列表')
+  // An initially unprobed lamp is supplied by two levers in one tick.
+  const handoff = fixture({
+    name: '交接',
+    max: [2, 0, 0],
+    parts: ['lever', 'redstone_lamp', 'lever'].map((id, i) => ({
+      kind: 'block',
+      id: 'minecraft:' + id,
+      pos: [i, 0, 0],
+      state:
+        id === 'lever' ? { facing: 'east', face: 'floor', powered: 'false' } : { lit: 'false' },
+    })),
+  })
+  const { record } = await decodeRecording(
+    readFileSync('test-output/MicroTiming-' + lensVersion + '.lens'),
+  )
+  const handoffParts = decode(handoff.buffer, handoff.name).parts
+  const buffer = await encodeRecording(handoff.name, handoff.buffer, {
+    ...record,
+    probes: [],
+    tick: 1,
+    cursor: 1,
+    actions: [0, 2, 0].map((x) => ({
+      type: 'input',
+      tick: 1,
+      index: handoffParts.findIndex((p) => p.pos[0] === x),
+      control: 'toggle',
+      value: 0,
+    })),
+  })
+  await p
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'handoff.lens',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(buffer),
+    })
+  await at(1)
+  await click('波形')
+  await p.getByLabel('探针坐标').fill('1,0,0')
+  await click('按坐标添加')
+  await click('探针历史')
+  await p.locator('.probeEvents button').filter({ hasText: '2 路' }).click()
+  assert.equal(await p.locator('.probeSupply').count(), 2)
+  const exported = p.waitForEvent('download')
+  await click('导出探针历史 JSON')
+  const report = JSON.parse(readFileSync(await (await exported).path()))
+  assert.equal(report.format, 'lens-probe-1')
+  assert.deepEqual(
+    report.events.filter((e) => e.inputs).map((e) => e.inputs.length),
+    [1, 2, 1],
+  )
+  for (const x of [0, 2]) {
+    await p
+      .locator('.probeSupply')
+      .filter({ hasText: '(' + x + ', 0, 0)' })
+      .click()
+    await click('追溯触发')
+    await p.getByText(/追溯到手动输入/).waitFor()
+    assert.match(await steps.last().innerText(), new RegExp(x + ', 0, 0'))
+    await click('返回本次检查')
+  }
+  await p.getByLabel('探针刻内事件').press('End')
+  await p.getByText(/已断开/).waitFor()
+  await p.setViewportSize({ width: 375, height: 812 })
+  await width()
+  await p.setViewportSize({ width: 1320, height: 830 })
+  await at(1)
   await click('返回更新列表')
   await open('WaterPulses')
   await at(12)

@@ -1,4 +1,5 @@
-import { requireSimulationSize, simulationPartsLimit } from './limits'
+import { simulationPartsLimit } from './limits'
+import { prepareSession } from './session-setup'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ActionAt, Result, Scan } from './scan'
 import {
@@ -9,7 +10,6 @@ import {
   maxProbes,
   probeName,
   readLevel,
-  simulationParts,
   type Control,
   type Frame,
   type ReviewKind,
@@ -23,17 +23,9 @@ import { validateTargets, type Recording } from './recording'
 import { rules, type ThrowChoice } from './compatibility'
 import type { LegacyThrow } from './motion'
 import { History } from './tracing'
-import { pistonLayout } from './pistons'
 import { network } from './inspection'
 import { simple, type Scene, type Part, type Vec } from './litematic'
-import {
-  bodySpecs,
-  entityLimit,
-  primedLimit,
-  motionEligible,
-  type BodyUpdate,
-  type BodySpec,
-} from './motion'
+import { entityLimit, primedLimit, motionEligible, type BodyUpdate, type BodySpec } from './motion'
 import { xyzText } from './models'
 import { chunkMode, worldChunk, type ChunkPlan } from './placement'
 import { ChunkMap, modeNames } from './chunk-map'
@@ -133,37 +125,29 @@ export class Session {
     record?: Recording,
     public fixedHitMargin = false,
   ) {
-    requireSimulationSize(source.parts.length)
-    this.sourceParts = simulationParts(source)
+    const { sourceParts, parts, blocks, entities, bodies, net, spec, capacity } = prepareSession(
+      source,
+      physics,
+      transport,
+    )
+    this.sourceParts = sourceParts
     this.merged = source.parts.length - this.sourceParts.length
     this.scene = {
       ...source,
-      parts: this.sourceParts.map((p) => ({ ...p, state: { ...p.state } })),
+      parts,
     }
-    this.blocks = this.scene.parts.filter((p) => p.kind === 'block')
-    this.entities = this.scene.parts.filter((p) => p.kind === 'entity')
-    this.bodies = physics ? bodySpecs(this.entities) : []
+    this.blocks = blocks
+    this.entities = entities
+    this.bodies = bodies
     if (this.bodies.length === entityLimit)
       for (let i = this.bodies.at(-1)!.index + 1; i < this.entities.length; i++)
         if (motionEligible(this.entities[i])) this.skippedEntities++
     for (const b of this.bodies) this.entities[b.index].velocity = b.velocity
-    this.net = network(this.scene.parts)
-    this.spec = describeCircuit(this.blocks, this.net)
-    this.spec.cells = pistonLayout(this.spec.cells)
+    this.net = net
+    this.spec = spec
     for (const p of this.entities) if (p.nbt?.Item) this.originalNBT.set(p, p.nbt)
     // Keep dynamic item identities stable for selection and the live mesh.
-    if (
-      physics &&
-      (this.spec.cells.some(
-        (c) =>
-          c.id === 'tnt' ||
-          (transport &&
-            c.stock &&
-            (c.deployed || component(c.id) === 'dispenser' || c.id === 'crafter')),
-      ) ||
-        (transport && this.bodies.some((b) => b.cargo)))
-    ) {
-      const capacity = entityLimit + (this.spec.cells.some((c) => c.id === 'tnt') ? primedLimit : 0)
+    if (capacity) {
       for (let i = 0; i < capacity; i++)
         this.drops.push({
           kind: 'entity',

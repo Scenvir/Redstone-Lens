@@ -433,6 +433,21 @@ export class MotionWorld {
   usage() {
     return { moving: this.bodies.size - this.primed, primed: this.primed }
   }
+  // A full, non-consuming read. Never expose mutable bodies or private NBT.
+  entityReadings() {
+    const stack = ({ slot, id, count }: Item) => ({ slot, id, count })
+    return Array.from(this.bodies.values(), (b) => ({
+      index: b.index,
+      id: b.id,
+      state: b.state,
+      pos: [...b.pos] as Vec,
+      velocity: [...b.velocity] as Vec,
+      ...(b.item ? { item: stack(b.item) } : {}),
+      ...(b.cargo ? { cargo: b.cargo.map(stack) } : {}),
+      ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+      ...(b.fuse !== undefined ? { fuse: b.fuse } : {}),
+    }))
+  }
   deploy({ id, pos, boat, yaw, size }: VehicleTarget, cargo: Item[], carrier: Item) {
     if (this.freeSlots() <= 0) return false
     let index = -1

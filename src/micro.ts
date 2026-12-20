@@ -28,6 +28,15 @@ export const kinds = {
   move: '移动',
 }
 export type Kind = keyof typeof kinds
+export type Supply = {
+  pos: Vec
+  level: number
+  qc?: boolean
+  role?: 'rear' | 'side' | 'support'
+  via?: Vec
+  source?: { index: number; id: string; tick: number; order: number }
+}
+export type ProbeEvent = MicroEvent & { tick: number; before?: number; after?: number }
 export type MicroEvent = {
   order: number
   phase: Phase
@@ -42,7 +51,7 @@ export type MicroEvent = {
   due?: number
   priority?: number
   sequence?: number
-  inputs?: { pos: Vec; level: number; qc?: boolean }[]
+  inputs?: Supply[]
 }
 export type MicroQuery = {
   type: 'micro'
@@ -56,8 +65,11 @@ export type MicroQuery = {
   probes?: number[]
   phase?: Phase
   causeOrder?: number
+  lookback?: number
+  probeIndex?: number
 }
 export const traceLimit = 4096
+export const probeLimit = 8192
 export const causeWindow = 16
 export const causeDepth = 64
 const causeCapacity = 32768
@@ -73,6 +85,7 @@ export type MicroResult = {
   events: MicroEvent[]
   counts: Partial<Record<Phase, number>>
   path?: CausePath
+  probe?: { start: number; events: ProbeEvent[]; dropped: number; initial: number }
   error?: string
 }
 const labels: Record<Scheduled['action'], string> = {
@@ -108,14 +121,36 @@ export class MicroLog {
   private sequence = 0
   private tick: number
   private scheduled = new WeakMap<Scheduled, number>()
-  private query: Pick<MicroQuery, 'focus' | 'probes' | 'phase' | 'causeOrder'>
-  constructor(
-    query: Pick<MicroQuery, 'tick' | 'deep' | 'focus' | 'probes' | 'phase' | 'causeOrder'>,
-  ) {
+  private latest?: Map<number, { tick: number; order: number; pos: Vec }>
+  private lastProbe?: ProbeEvent
+  private query: Pick<
+    MicroQuery,
+    'focus' | 'probes' | 'phase' | 'causeOrder' | 'lookback' | 'probeIndex'
+  >
+  constructor(query: MicroLog['query'] & Pick<MicroQuery, 'tick' | 'deep'>) {
     this.query = query
     this.tick = query.tick
     this.deep = query.deep
     this.result = { tick: query.tick, total: 0, matched: 0, events: [], counts: {} }
+    if (query.probeIndex !== undefined) this.latest = new Map()
+  }
+  startProbe(start: number) {
+    this.result.probe = { start, events: [], dropped: 0, initial: 0 }
+  }
+  // Return the newest events in chronological order even after wraparound.
+  finish() {
+    const probe = this.result.probe
+    if (probe?.dropped) {
+      const offset = probe.dropped % probeLimit
+      probe.events = probe.events.slice(offset).concat(probe.events.slice(0, offset))
+    }
+    return this.result
+  }
+  get probeIndex() {
+    return this.query.probeIndex
+  }
+  tracing(i: number) {
+    return this.query.probeIndex === i || (this.query.causeOrder !== undefined && !this.result.path)
   }
   begin(tick: number) {
     this.tick = tick
@@ -140,7 +175,8 @@ export class MicroLog {
       if (parent === undefined) {
         if (event.kind === 'input') path.stop = 'input'
         else if (event.phase === 'load') path.stop = 'load'
-        else if (this.result.tick > causeWindow && event.kind === 'fire') path.stop = 'window'
+        else if (this.result.tick > (this.query.lookback ?? causeWindow) && event.kind === 'fire')
+          path.stop = 'window'
         break
       }
       if (path.steps.length === causeDepth) {
@@ -165,12 +201,15 @@ export class MicroLog {
     via?: Vec,
     s?: Scheduled,
     entity = false,
+    inputs?: Supply[],
   ) {
     const r = this.result
     const order = ++r.total
     const { focus, probes, phase, causeOrder } = this.query
     const p = this.phase
-    if (causeOrder === undefined) {
+    if (r.probe) {
+      if (entity || index !== this.query.probeIndex) return
+    } else if (causeOrder === undefined) {
       if (focus && !contains(pos, focus) && !contains(from, focus) && !contains(via, focus)) return
       if (
         probes &&
@@ -189,10 +228,22 @@ export class MicroLog {
       pos: [...pos],
       kind,
       detail,
+      ...(inputs ? { inputs } : {}),
       ...(from ? { from: [...from] as Vec } : {}),
       ...(via ? { via: [...via] as Vec } : {}),
       ...(entity ? { entity: true } : {}),
       ...(s ? { due: s.due, priority: s.priority, sequence: s.order } : {}),
+    }
+    if (r.probe) {
+      const e = (this.lastProbe = { ...event, tick: this.tick })
+      const rows = r.probe.events
+      if (rows.length < probeLimit) rows.push(e)
+      else {
+        const slot = r.probe.dropped++ % probeLimit
+        r.probe.initial = rows[slot].after ?? r.probe.initial
+        rows[slot] = e
+      }
+      return order
     }
     if (causeOrder === undefined) {
       r.events.push(event)
@@ -208,6 +259,20 @@ export class MicroLog {
   // notification itself, including when that is the selected event.
   sample(index: number) {
     if (!this.current) return
+    if (this.result.probe) {
+      const e = this.lastProbe
+      if (
+        !e ||
+        e.tick !== this.tick ||
+        e.order !== this.current ||
+        e.index !== index ||
+        e.inputs ||
+        !['nc', 'fire', 'input'].includes(e.kind)
+      )
+        return
+      e.inputs = []
+      return e.inputs
+    }
     const link = this.history[this.current % causeCapacity]
     if (link?.id !== this.current) return
     const e = link.event
@@ -215,9 +280,45 @@ export class MicroLog {
     e.inputs = []
     return e.inputs
   }
-  block(index: number, kind: Kind, detail: string, from?: Vec, via?: Vec, s?: Scheduled) {
+  // Only a real power transition at the sampled position can provide a
+  // link. A notification or a later state-only write must not steal it.
+  supply(inputs: Supply[], index: number, level: number, extra?: Partial<Supply>) {
+    const cell = this.cells[index]
+    const last = this.latest?.get(index)
+    const entry: Supply = { pos: [...cell.pos], level, ...extra }
+    if (last && contains(last.pos, cell.pos))
+      entry.source = { index, id: cell.id, tick: last.tick, order: last.order }
+    inputs.push(entry)
+  }
+  checked(index: number, kind: Kind, detail: string, inputs?: Supply[]) {
+    return this.block(index, kind, detail, undefined, undefined, undefined, inputs)
+  }
+  write(index: number, before: number, after: number, detail: string, inputs?: Supply[]) {
+    const id = this.checked(index, 'write', detail, inputs)
+    if (this.latest && before !== after) {
+      this.latest.set(index, {
+        tick: this.tick,
+        order: this.result.total,
+        pos: [...this.cells[index].pos],
+      })
+      if (id && this.lastProbe) {
+        this.lastProbe.before = before
+        this.lastProbe.after = after
+      }
+    }
+    return id
+  }
+  block(
+    index: number,
+    kind: Kind,
+    detail: string,
+    from?: Vec,
+    via?: Vec,
+    s?: Scheduled,
+    inputs?: Supply[],
+  ) {
     const c = this.cells[index]
-    if (c) return this.record(index, c.id, c.pos, kind, detail, from, via, s)
+    if (c) return this.record(index, c.id, c.pos, kind, detail, from, via, s, false, inputs)
   }
   schedule(s: Scheduled | undefined, kind: 'queue' | 'fire' | 'cancel' | 'skip', reason = '') {
     if (!s) return

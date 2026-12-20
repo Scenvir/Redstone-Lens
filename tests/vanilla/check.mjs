@@ -75,9 +75,9 @@ function lens(c, code, links) {
         .join(),
     )
     q.push(
-      [...l.events.pending.values()]
-        .sort((a, b) => a.due - b.due || a.priority - b.priority || a.order - b.order)
-        .map((e) => e.i + '@' + e.due + ':' + e.priority)
+      l
+        .scheduledTicks()
+        .block.map((e) => e.i + '@' + e.due + ':' + e.priority)
         .join(),
     )
     while (c.inputs[cursor]?.[0] === t) l.input(c.inputs[cursor++][1], 'toggle')

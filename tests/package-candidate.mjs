@@ -10,6 +10,7 @@ import './water-pulses.mjs'
 import './micro-demo.mjs'
 import './entity-interactions.mjs'
 import './contact-demo.mjs'
+import './probe-demo.mjs'
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const name = 'Redstone-Lens-' + lensVersion
@@ -26,6 +27,12 @@ assert.equal(run.lensVersion, lensVersion)
 for (const [name] of acceptanceSuite()) assert.equal(run.results[name]?.ok, true, name)
 const files = {
   'Redstone-Lens.html': html,
+  'lens.mjs': readFileSync('dist/lens.mjs'),
+  'lens.d.mts': readFileSync('dist/lens.d.mts'),
+  'lens-cli.mjs': readFileSync('dist/lens-cli.mjs'),
+  'example.mjs': readFileSync('dist/example.mjs'),
+  'api.md': readFileSync('docs/api.md'),
+  'ProbeHandoff.lens': readFileSync('test-output/ProbeHandoff.lens'),
   'README.md': guide,
   [demoName]: demoBytes,
   LICENSE: readFileSync('LICENSE'),

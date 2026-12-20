@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs'
 mkdirSync('dist', { recursive: true })
 const worker = await build({
   entryPoints: ['src/sim-worker.ts'],
@@ -36,3 +36,15 @@ const content =
   '--></body></html>'
 writeFileSync('dist/Redstone-Lens.html', content)
 console.log('Redstone-Lens.html', Buffer.byteLength(content), 'bytes')
+await build({
+  entryPoints: ['api/lens.mjs'],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  outfile: 'dist/lens.mjs',
+  legalComments: 'inline',
+  footer: { js: '/*\n' + readFileSync('node_modules/fflate/LICENSE', 'utf8') + '\n*/' },
+})
+for (const file of ['lens-cli.mjs', 'lens.d.mts', 'example.mjs'])
+  copyFileSync('api/' + file, 'dist/' + file)

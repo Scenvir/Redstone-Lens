@@ -33,6 +33,11 @@ export class TickQueue {
   get size() {
     return this.pending.size
   }
+  entries() {
+    return Array.from(this.pending.values(), (e) => ({ ...e })).sort(
+      (a, b) => a.due - b.due || a.priority - b.priority || a.order - b.order,
+    )
+  }
   add(when: number, i: number, action: Action, priority: Priority = 0) {
     if (this.pending.has(i)) return
     const entry = { i, action, priority, order: this.sequence++, due: when }

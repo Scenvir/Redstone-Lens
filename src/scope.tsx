@@ -13,6 +13,7 @@ import { included, type Filters } from './mesh'
 import { xyzText } from './models'
 import type { Access, Session } from './playback'
 import { MicroPanel, phaseTag } from './micro-panel'
+import { ProbePanel } from './probe-panel'
 import { stages } from './micro'
 
 const colors = [
@@ -298,7 +299,8 @@ export function DebugPanel({
   openScope,
 }: Access & OpenScope & { show: boolean; stage: Stage | null }) {
   const [micro, setMicro] = useState(false)
-  const { tick, cursor, hit, ready } = useSyncExternalStore(run.subscribe, run.snapshot)
+  const [analyze, setAnalyze] = useState(false)
+  const { tick, cursor, hit, ready, running } = useSyncExternalStore(run.subscribe, run.snapshot)
   const selected = cursor ?? tick
   const sample = run.history.at(selected)
   const [coord, setCoord] = useState('')
@@ -407,21 +409,47 @@ export function DebugPanel({
       })}
       <p>点击元件可加入波形。断点命中后会在该刻结束时暂停。</p>
       <h3 className="updateHeading">
-        {micro ? '刻内追踪' : '更新顺序'} <small>{selected} gt</small>
+        {micro ? '刻内追踪' : analyze ? '探针分析' : '更新顺序'} <small>{selected} gt</small>
+        {!micro && (
+          <button
+            type="button"
+            disabled={!analyze && (!ready || !run.probes.length)}
+            aria-pressed={analyze}
+            onClick={() => {
+              if (!analyze) run.inspect(selected)
+              setAnalyze(!analyze)
+            }}
+          >
+            {analyze ? '返回更新列表' : '探针历史'}
+          </button>
+        )}
         <button
           type="button"
           aria-pressed={micro}
           onClick={() => {
             if (!micro) run.inspect(selected)
+            setAnalyze(false)
             setMicro(!micro)
           }}
         >
           {micro ? '返回更新列表' : '微时序'}
         </button>
-        {!micro && <b>{sample?.total ?? 0} 次</b>}
+        {!micro && !analyze && <b>{sample?.total ?? 0} 次</b>}
       </h3>
       {micro ? (
         <MicroPanel run={run} label={label} stage={stage} selected={selected} />
+      ) : analyze ? (
+        ready && !running ? (
+          <ProbePanel
+            key={[run.generation, run.actionCount, tick].join('-')}
+            run={run}
+            label={label}
+            selected={selected}
+            stage={stage}
+          />
+        ) : (
+          <p>暂停模拟后可查看探针历史。</p>
+        )
       ) : (
         <>
           {cursor !== undefined && selected !== tick && (

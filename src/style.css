@@ -2338,6 +2338,75 @@ select {
 .microRow b {
   color: var(--phase);
 }
+.probeHistory {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.probeHistory select,
+.probeHistory input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+}
+.probeStats {
+  display: grid;
+  color: var(--soft);
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.probeStats b {
+  color: var(--ink);
+}
+.probeStats > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.probeStats button {
+  padding: 3px 5px;
+  color: var(--accent);
+}
+.probeHistory .microNav select {
+  flex: 2;
+}
+.probeStats strong {
+  color: var(--accent);
+}
+.probeWave {
+  display: block;
+  width: 100%;
+  height: 40px;
+  color: var(--accent);
+  background: var(--bg);
+  cursor: crosshair;
+}
+.probeEvents button,
+.probeSupply,
+.probeFocus {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  padding: 5px 6px;
+  justify-content: flex-start;
+  font-size: 12px;
+}
+.probeEvents button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+}
+.probeEvents small {
+  color: #007f76;
+}
+.probeSupply {
+  display: grid;
+  gap: 1px;
+  background: white;
+  margin: 4px 0;
+}
+.probeFocus {
+  color: var(--accent);
+}
 .triggerPath {
   margin-top: 6px;
   display: grid;

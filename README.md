@@ -2,9 +2,9 @@
 
 在浏览器里离线查看、编辑和模拟 Minecraft Java 版的 `.litematic` 投影。可以剖开机器查库存，在漫游视角搭建电路，或逐刻追踪一次活塞动作。
 
-[下载独立 HTML](https://github.com/Scenvir/Redstone-Lens/releases/latest/download/Redstone-Lens.html) · [下载 v1.0.0 示例包](https://github.com/Scenvir/Redstone-Lens/releases/download/v1.0.0/Redstone-Lens-1.0.0.zip) · [使用指南](docs/guide.md) · [发行记录](https://github.com/Scenvir/Redstone-Lens/releases)
+[下载独立 HTML](https://github.com/Scenvir/Redstone-Lens/releases/latest/download/Redstone-Lens.html) · [下载 v1.1.0 完整包](https://github.com/Scenvir/Redstone-Lens/releases/download/v1.1.0/Redstone-Lens-1.1.0.zip) · [使用指南](docs/guide.md) · [脚本接口](docs/api.md) · [发行记录](https://github.com/Scenvir/Redstone-Lens/releases)
 
-**推荐第一次使用时下载 ZIP。** 解压后打开 `Redstone-Lens.html`，把同目录的 `Regions-1.0.0.litematic` 拖入页面。在「图层 → 投影分区」依次突出显示两座平台，沿红石线找到另一端的灯。想直接看微时序，可以打开 `MicroTiming-1.0.0.lens`，在「波形 → 微时序」选第 3 游戏刻。
+**推荐第一次使用时下载 ZIP。** 解压后打开 `Redstone-Lens.html`，把同目录的 `Regions-1.1.0.litematic` 拖入页面。在「图层 → 投影分区」依次突出显示两座平台，沿红石线找到另一端的灯。想直接看微时序，可以打开 `MicroTiming-1.1.0.lens`，在「波形 → 微时序」选第 3 游戏刻。
 
 **试用 main 的新功能**　打开 [自动构建](https://github.com/Scenvir/Redstone-Lens/actions/workflows/release.yml)，登录 GitHub 后从成功运行的 Artifacts 下载 `Redstone-Lens-<提交号>`。解压后可直接打开 HTML。进入「波形 → 微时序」，勾选「深度追踪」，点选事件后用「追溯触发」查看上游。正式版仍从上方发行记录下载。
 
@@ -28,6 +28,19 @@
 | 追查时序 | 进入模拟，切换输入并单步。为元件添加探针，在波形中设断点，按坐标或阶段查看刻内事件 |
 | 保存进度 | Ctrl + S 下载 `.lens` 编辑副本或模拟回放。按 F1 查看快捷键与可选的本机草稿。回到游戏使用「导出投影 .litematic」 |
 
+## 在同一台机器上重复实验
+
+打开 ZIP 内的 `ProbeHandoff.lens`，在「波形 → 探针历史」比较两盏灯。两盏灯看起来一直亮着，只有 B 在第 1 gt 短暂失去全部供电。选择断电那一行，可以追到关掉的拉杆。
+
+也可以在解压目录用 Node.js 24 运行同一份实验，无需安装依赖。
+
+```powershell
+node .\example.mjs
+node .\lens-cli.mjs .\ProbeHandoff.lens --at 1,1,3 --csv
+```
+
+[脚本接口和命令行](docs/api.md)支持打开投影与回放、操作元件、观察实体和计划刻、从快照重复测试、追踪触发路径，以及把结果另存为能在浏览器打开的 `.lens`。
+
 ## 文件与版本
 
 投影、材质和模拟均在本机处理。页面可以离线使用，无需安装 Java 或运行游戏。程序包只附自制练习和回放，游戏资源由使用者自行提供。分享前请检查容器、实体、告示牌及其他附带数据。
@@ -42,9 +55,11 @@
 
 ## 文档
 
-- [正式版指南与六个练习](docs/guide.md)
+- [正式版指南与七个练习](docs/guide.md)
+- [JavaScript、TypeScript 与命令行](docs/api.md)
 - [模拟与检查参考](docs/reference.md)
 - [构建、测试和打包](docs/testing.md)
+- [未来展望](docs/roadmap.md)
 - [早期开发记录](docs/history.md) · [相机测试](docs/camera-study.md) · [渲染测试](docs/rendering-study.md)
 
 ## 许可

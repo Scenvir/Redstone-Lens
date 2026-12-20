@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { execFileSync } from 'node:child_process'
 import { unzipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { lensVersion, decodeRecording } from '../src/recording.ts'
@@ -25,6 +26,32 @@ const folder = 'test-output/package-' + lensVersion
 mkdirSync(folder, { recursive: true })
 const path = folder + '/Redstone-Lens.html'
 writeFileSync(path, html)
+for (const name of [
+  'lens.mjs',
+  'lens-cli.mjs',
+  'example.mjs',
+  'ProbeHandoff.lens',
+  'api.md',
+  'lens.d.mts',
+]) {
+  assert.ok(files[name]?.length, name)
+  writeFileSync(folder + '/' + name, files[name])
+}
+const node = (...args) =>
+  execFileSync(process.execPath, args, { cwd: folder, encoding: 'utf8', windowsHide: true })
+assert.match(node('example.mjs'), /1 → 0 → 1/)
+assert.equal(node('lens-cli.mjs', '--version').trim(), lensVersion)
+const checks = JSON.parse(node('lens-cli.mjs', 'ProbeHandoff.lens', '--at', '1,1,3', '--history'))
+assert.deepEqual(
+  checks.events.filter((e) => e.inputs).map((e) => e.inputs.length),
+  [1, 0, 1, 1],
+)
+const { Lens } = await import(pathToFileURL(folder + '/lens.mjs').href)
+const api = await Lens.open(folder + '/ProbeHandoff.lens')
+api.at(2, 1, 3).toggle()
+api.step(4)
+assert.equal(api.at(1, 1, 3).power, 0)
+const apiReplay = await api.serialize()
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
   args: process.env.LENS_GPU ? [] : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
@@ -40,14 +67,14 @@ try {
     if (m.type() === 'error') errors.push(m.text())
   })
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
-  const load = async (name) => {
+  const load = async (name, bytes = files[name]) => {
     await page
       .locator('input[type=file]')
       .first()
       .setInputFiles({
         name,
         mimeType: 'application/octet-stream',
-        buffer: Buffer.from(files[name]),
+        buffer: Buffer.from(bytes),
       })
     await page.locator('.overlay').waitFor({ state: 'hidden' })
     assert.deepEqual(await page.locator('[role=alert]').allTextContents(), [])
@@ -59,9 +86,15 @@ try {
   assert.equal(await page.getByLabel('其他分区不透明度').inputValue(), '24')
   await click('显示全部分区')
   const replays = Object.keys(files).filter((name) => name.endsWith('.lens'))
-  assert.equal(replays.length, 5)
+  assert.equal(replays.length, 6)
   for (const name of replays) {
     const { record, version } = await decodeRecording(files[name])
+    const run = await Lens.from(files[name])
+    assert.equal(run.tick, record.tick)
+    assert.deepEqual(
+      run.probes.map((p) => p.index),
+      record.probes.map((p) => p.index),
+    )
     assert.equal(version, lensVersion)
     await load(name)
     await page.waitForFunction(
@@ -75,6 +108,16 @@ try {
     await page.locator('[data-clock]').waitFor({ state: 'hidden' })
     console.log('PASS', name, record.tick, 'gt')
   }
+  await load('from-api.lens', apiReplay)
+  await page.waitForFunction(() => document.querySelector('[data-clock]')?.textContent === '9 gt')
+  for (const [slot, p] of api.probes.entries()) {
+    const reading = page.locator('[data-reading=' + String.fromCharCode(65 + slot) + ']')
+    await reading.waitFor()
+    assert.equal(await reading.innerText(), String(p.power))
+  }
+  console.log(
+    'PASS bundled CLI, example, six SDK replays and browser readings for API-generated replay',
+  )
   assert.deepEqual(errors, [])
   console.log('PASS offline ZIP, region focus, all replays', sha256(zip))
 } finally {

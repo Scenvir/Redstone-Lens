@@ -15,6 +15,18 @@ npm run build
 
 生成的 `dist/Redstone-Lens.html` 可单独复制。开发依赖和构建工具只在编译与测试时使用。前端采用 TypeScript、React、Three.js 和 fflate。构建时将运行所需的代码、样式和第三方许可一起写入 HTML。
 
+### 脚本接口与命令行
+
+`node --test tests/api.test.mjs` 覆盖坐标、移动方块、快照分支、容器、实体投出与吸入、回放互通及命令行写保护。`npm run build` 用类型声明检查示例，并将模拟器及其依赖打包到 `dist/lens.mjs`。开发时用 `node tests/probe-demo.mjs` 生成样例，再运行 `npm run lens -- test-output/ProbeHandoff.lens --at 1,1,3 --history`。详见 [脚本接口](api.md)。
+
+### 探针数据与测试
+
+`node --test tests/probe.test.mjs` 覆盖同刻交接、导电转接、锁定与侧输入、活塞复查、时钟、长延迟和截断。构建后可用 `node tests/micro-browser.mjs` 验证事后加探针、两路分别追溯、续查、导出与窄屏操作。
+
+`node tests/probe-demo.mjs` 生成 `test-output/ProbeHandoff.lens`。打开回放，选「波形 → 探针历史」，检查第 1 gt。探针 A 的供电从 1 路变成 2 路再回到 1 路，探针 B 的供电从 1 路降到 0 路再回到 1 路。两盏灯的刻末读数相同，只有 B 在第 5 gt 执行熄灭复查。
+
+脚本可使用内部模块 `src/micro-replay.ts` 中的 `traceTick({ ...query, probeIndex })`，将返回的 `probe` 传给 `src/probe.ts` 的 `analyzeProbe`。历史重放按完整深度微时序编号。按来源的 `tick` 和 `order` 再调用 `traceTick({ ...query, deep: true, tick, causeOrder: order })`，此次请求不传 `probeIndex`。浏览器导出的 `lens-probe-1` JSON 含读数初值、按时间排序的事件、截断数和统计。事件的 `inputs` 缺失表示未采样，空数组表示检查时无有效输入。需要复现实验时另存完整的 `.lens` 和对应 HTML。
+
 ### 原版采样差分
 
 `npm run test:vanilla` 分别以 Java 版 1.21.4、26.4 的规则运行 1,904 个固定种子电路，逐刻比较每版 229,752 组读数、计划刻队列及 84 组交接电路的刻内边沿。基准来自隔离原版服务端的既有采样，CI 离线读取 `tests/vanilla/observations.json.gz`。两版在这些采样点上的记录相同，按摘要去重保存。结果只覆盖这些电路和被观察的字段。
@@ -129,7 +141,7 @@ foreach ($sample in '320FTL','360FTL','840FTL','960FTL','edge') {
 
 ### 离线验收与稳定性复查
 
-构建完成后，`npm run accept` 运行 17 组浏览器测试。可用 `npm run accept -- "本地客户端.jar" "..\Lens-Tests\Trio"` 加入本地材质、时钟和世吞。运行和打包共用 `tests/acceptance-suite.mjs` 中的测试清单。运行 `npm run package:release` 生成 ZIP 和 SHA-256 清单，并让断网浏览器打开包内实际页面、分区练习和五份回放。
+构建完成后，`npm run accept` 运行 17 组浏览器测试。可用 `npm run accept -- "本地客户端.jar" "..\Lens-Tests\Trio"` 加入本地材质、时钟和世吞。运行和打包共用 `tests/acceptance-suite.mjs` 中的测试清单。运行 `npm run package:release` 生成 ZIP 和 SHA-256 清单，并让断网浏览器打开包内实际页面、分区练习和六份回放。打包验收还会在解压目录运行示例和命令行，用脚本读取六份回放，另存一个分支，再核对浏览器的两路探针读数。
 
 有本机测试集时，可以在项目目录运行下面的补充检查。测试需要 `../lens_final_test` 及 `../Lens-Tests/Trio/clock.litematic`。分区循环使用 320FTL-BED 原件。设置 `CHROMIUM_PATH` 可更换浏览器，设置 `SOFTWARE=1` 会用 SwiftShader。日志中的堆内存仅指回收后的页面主线程。
 
