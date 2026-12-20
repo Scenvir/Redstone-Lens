@@ -5,6 +5,7 @@ import {
   component,
   describeCircuit,
   isInput,
+  isPulseInput,
   maxProbes,
   probeName,
   readLevel,
@@ -672,7 +673,7 @@ export class Session {
   }
   use(p: Part) {
     const k = component(simple(p.id))
-    if (isInput(k)) this.input(p, 'toggle')
+    if (isInput(k, simple(p.id))) this.input(p, 'toggle')
     else if (k === 'repeater' || k === 'comparator') this.input(p, 'cycle')
   }
   close() {
@@ -994,7 +995,7 @@ export function SimulationPanel({
   openScope,
 }: Access & { openScope: () => void }) {
   const [query, setQuery] = useState('')
-  const inputs = run.blocks.filter((p) => isInput(component(simple(p.id))))
+  const inputs = run.blocks.filter((p) => isInput(component(simple(p.id)), simple(p.id)))
   inputs.sort((a, b) => Number(a.id.endsWith(':observer')) - Number(b.id.endsWith(':observer')))
   const results = inputs.filter((p) =>
     (p.id + label(p.id) + xyzText(p.pos))
@@ -1399,10 +1400,14 @@ function PistonList({ run, label, select }: Access) {
   )
 }
 function QuickControl({ run, p }: { run: Session; p: Part }) {
-  const active = useSyncExternalStore(run.subscribe, () =>
-    run.snapshot().ready ? run.levels[run.ids.get(p)!] : undefined,
-  )
   const k = component(simple(p.id))
+  const active = useSyncExternalStore(run.subscribe, () =>
+    !run.snapshot().ready
+      ? undefined
+      : k === 'hatch'
+        ? p.state.open === 'true'
+        : run.levels[run.ids.get(p)!],
+  )
   return (
     <button
       className="switchInput"
@@ -1587,7 +1592,7 @@ export function LiveInspector({
                     : '当前信号'}
             </strong>
             <b data-level={level}>{level}</b>
-            {isInput(k) && <QuickControl run={run} p={p} />}
+            {isInput(k, simple(p.id)) && <QuickControl run={run} p={p} />}
             {k === 'repeater' && <button onClick={() => run.input(p, 'cycle')}>切换档位</button>}
             {k === 'comparator' && <button onClick={() => run.input(p, 'cycle')}>切换模式</button>}
           </div>
@@ -1653,7 +1658,7 @@ export function LiveInspector({
                   : '支持向空位放潜影盒、向铁轨放矿车和向水面放船。其他物品按掉落物抛出。'}
             </p>
           )}
-          {isInput(k) && k !== 'observer' && k !== 'note' && k !== 'gate' && (
+          {isPulseInput(k) && (
             <div className="timeRow">
               脉宽
               <input
@@ -1675,9 +1680,7 @@ export function LiveInspector({
               </button>
             </div>
           )}
-          {isInput(k) && k !== 'observer' && k !== 'note' && k !== 'gate' && (
-            <p>脉宽填 0 可在同一 gt 内反相并恢复，波形会标出两次变化。</p>
-          )}
+          {isPulseInput(k) && <p>脉宽填 0 可在同一 gt 内反相并恢复，波形会标出两次变化。</p>}
           <div className="timeRow">
             <button
               disabled={!ready || full}

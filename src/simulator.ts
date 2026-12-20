@@ -1,6 +1,7 @@
 import {
   component,
   conducts,
+  isInput,
   readLevel,
   type Cell,
   type Frame,
@@ -109,8 +110,7 @@ export class Circuit {
   private burns = new Map<number, number[]>()
   private initializing = true
   private failedPrime?: { count: number; tick: number; pos: Vec }
-  private slopes = new Map<number, number[]>()
-  private slopeOutputs = new Map<number, number[]>()
+  private slopes = new Map<number, { wire: number; above: boolean }[]>()
   private dustOrder = new Map<number, number[]>()
   private readonly origin: Vec
   private readonly chunks: ChunkSchedule
@@ -172,7 +172,7 @@ export class Circuit {
           c = z + (d >= 2 && d < 4 ? delta : 0)
         this.adjacent[i * 6 + d] = index.get([a, y + (d >= 4 ? delta : 0), c].join()) ?? -1
       }
-      if (this.kind[i] === 'wire') this.connectDust(i)
+      if (this.kind[i] === 'wire') this.connectDust(i, true)
       if (options.daylight && source[i].id === 'daylight_detector') this.detectors.push(i)
       if (this.kind[i] === 'observer' && this.power[i]) this.schedule(i, 2, 'fall')
       if (this.kind[i] === 'button' && this.power[i])
@@ -279,33 +279,38 @@ export class Circuit {
   private near(i: number, d: number) {
     return this.adjacent[i * 6 + d]
   }
-  private connectDust(i: number) {
+  private solidAt(i: number) {
+    return !!this.conductor[i] && !this.moving.has(i)
+  }
+  private connectDust(i: number, loading = false) {
     const { state, pos } = this.cells[i]
     // Some conversions save every wire as a dot. Reconstruct only forced
     // connections, leaving isolated dots and explicit line shapes intact.
     const dot = names.slice(0, 4).every((key) => state[key] === 'none')
     const links: number[] = []
-    const slope = (from: number, to: number) => {
-      const inputs = this.slopes.get(to) ?? []
-      inputs.push(from)
-      this.slopes.set(to, inputs)
-      const outputs = this.slopeOutputs.get(from) ?? []
-      outputs.push(to)
-      this.slopeOutputs.set(from, outputs)
-    }
+    const sides: Props = {}
+    const roof = this.solidAt(this.near(i, UP))
     for (let d = 0; d < 4; d++) {
       const j = this.near(i, d),
-        k = this.kind[j],
+        k = this.moving.has(j) ? undefined : this.kind[j],
         p = shift(pos, d)
       const upper = this.at(shift(p, UP))
-      const climb = this.kind[upper] === 'wire' && !this.conductor[this.near(i, UP)]
-      if (climb) {
-        slope(i, upper)
-        // Glass and top slabs support upward transmission only.
-        if (this.conductor[j]) slope(upper, i)
+      // Wires stay put. Cache potential pairs, never the state of the two
+      // intervening blocks, which can change several times in the same gt.
+      if (loading && this.kind[upper] === 'wire') {
+        for (const [to, wire] of [
+          [i, upper],
+          [upper, i],
+        ]) {
+          const inputs = this.slopes.get(to) ?? []
+          inputs.push({ wire, above: to === i })
+          this.slopes.set(to, inputs)
+        }
       }
-      if (!dot) continue
-      const descend = !this.conductor[j] && this.kind[this.at(shift(p, DOWN))] === 'wire'
+      if (loading && !dot) continue
+      const climb = !roof && k !== undefined && this.kind[upper] === 'wire'
+      const descend = !this.solidAt(j) && this.kind[this.at(shift(p, DOWN))] === 'wire'
+      sides[names[d]] = 'none'
       if (
         climb ||
         descend ||
@@ -319,18 +324,28 @@ export class Circuit {
           'detector',
           'analog',
           'comparator',
-        ].includes(k) ||
+        ].includes(k ?? '') ||
         (k === 'repeater' && this.facing[j] >> 1 === d >> 1) ||
         (k === 'observer' && this.facing[j] === d)
       ) {
-        state[names[d]] = climb && !this.cells[j]?.id.endsWith('_slab') ? 'up' : 'side'
+        sides[names[d]] = climb && !this.cells[j]?.id.endsWith('_slab') ? 'up' : 'side'
         links.push(d)
       }
     }
-    if (links.length === 1) state[names[links[0] ^ 1]] = 'side'
-    if (links.length) {
+    if (links.length === 1) sides[names[links[0] ^ 1]] = 'side'
+    if (loading && links.length) {
+      Object.assign(state, sides)
       this.changed.add(i)
       this.rewired++
+    } else if (!loading) {
+      if (!links.length && !dot) for (const key in sides) sides[key] = 'side'
+      this.write(i, this.power[i], sides, '红石粉连接更新')
+    }
+  }
+  private dustNeighbors(i: number, wires: Set<number>) {
+    for (const d of [0, 1, 2, 3, DOWN]) {
+      const j = this.near(i, d)
+      if (this.kind[j] === 'wire') wires.add(j)
     }
   }
   private receiver(i: number) {
@@ -365,7 +380,10 @@ export class Circuit {
     } else this.dirty.add(i)
   }
   private schedule(i: number, delay: number, action: Action, priority: Priority = 0) {
-    if (isDiode(this.kind[i]) && this.events.willTick(i)) {
+    // Java torches and diodes ignore neighbor rescheduling while still due
+    // this tick. Observers can queue their next pulse during that window.
+    const kind = this.kind[i]
+    if ((isDiode(kind) || (kind === 'torch' && action === 'sample')) && this.events.willTick(i)) {
       this.micro?.block(i, 'skip', '本刻已安排执行')
       return
     }
@@ -412,10 +430,11 @@ export class Circuit {
     }
     this.watchPower.clear()
   }
-  private notify(i: number, stateChange = false) {
+  private notify(i: number, change: 'neighbors' | 'block' | 'output' | 'shape' = 'neighbors') {
     if (this.hasBuds && !this.initializing) this.watchAbove(i)
     const k = this.kind[i]
-    const directional = stateChange && (isDiode(k) || k === 'observer')
+    const stateChange = change === 'block'
+    const directional = change !== 'neighbors' && (isDiode(k) || k === 'observer')
     const orderedDust = k === 'wire' && !this.initializing
     const orderedTorch = k === 'torch' && stateChange && !this.initializing
     const signal =
@@ -433,7 +452,7 @@ export class Circuit {
     // before its observers are queued. A diode or observer notifies only
     // its output face. Observer-to-observer updates are scheduled below
     // immediately, before the queued notifications are processed.
-    for (const d of neighborOrder) {
+    for (const d of change === 'shape' ? [] : neighborOrder) {
       const j = this.near(i, d)
       if (j < 0) continue
       if (!orderedDust && !orderedTorch && (!directional || d === (this.facing[i] ^ 1)))
@@ -449,7 +468,7 @@ export class Circuit {
           this.enqueue(this.at(next.pos), false, i)
       }
     }
-    for (const d of shapeOrder) {
+    for (const d of change === 'output' ? [] : shapeOrder) {
       const j = this.near(i, d)
       if (j < 0) continue
       if (
@@ -470,7 +489,9 @@ export class Circuit {
     }
     // A moved redstone block can power a diagonal QC device without notifying it.
     // watchAbove refreshes diagnostics only. The actual update stops at its six faces.
-    if (k === 'source') return
+    // Changing a wire arm alone is visible to observers. Only a power change
+    // dispatches the dust evaluator's seven groups of neighbor updates.
+    if (k === 'source' || change === 'shape') return
     let centers: readonly number[] = orderedTorch ? torchCenters : neighborOrder
     if (orderedDust) {
       const order = this.dustOrder.get(i) ?? dustCenters(this.cells[i].pos, this.origin)
@@ -510,7 +531,10 @@ export class Circuit {
         mounted ||
         // A lever/button explicitly notifies around its support only.
         // A weakly powered side conductor is not an NC relay.
+        // A moving observer landing beside a conductor does not send an
+        // extra output pulse. Its actual output edges use outputFace above.
         (!stateChange &&
+          k !== 'observer' &&
           (this.conductor[j] || this.kind[j] === 'lamp' || this.cells[j]?.analog !== undefined))
       ) {
         if (j >= 0 && this.hasBuds && !this.initializing) this.watchAbove(j)
@@ -531,18 +555,25 @@ export class Circuit {
         }
       }
     }
-    for (const j of this.slopeOutputs.get(i) ?? []) this.enqueue(j, false, i)
+    for (const { wire } of this.slopes.get(i) ?? []) this.enqueue(wire, false, i)
   }
   private write(i: number, p: number, props: Props, detail?: string) {
     const cell = this.cells[i]
     if (this.power[i] === p && Object.keys(props).every((key) => cell.state[key] === props[key]))
       return
+    // ComparatorBlock.refreshOutputState updates OutputSignal in the block entity.
+    // A strength-only change still notifies the output face but sends no shape update.
+    const outputOnly =
+      this.kind[i] === 'comparator' &&
+      props.powered !== undefined &&
+      props.powered === cell.state.powered
     this.onWrite?.(i, this.power[i], p, props, detail)
     Object.assign(cell.state, props)
     this.power[i] = p
     this.changed.add(i)
     if (this.kind[i] === 'bulb') cell.analog = cell.state.lit === 'true' ? 15 : 0
-    this.notify(i, true)
+    const shapeOnly = this.kind[i] === 'wire' && props.power === undefined
+    this.notify(i, outputOnly ? 'output' : shapeOnly ? 'shape' : 'block')
     if (this.kind[i] === 'hatch' && props.open !== undefined) this.trapdoorConnection(i)
     if (this.kind[i] === 'rail') {
       for (const d of track(cell) ?? []) {
@@ -571,29 +602,32 @@ export class Circuit {
       return !strong || (this.cells[i].id.endsWith('_pressure_plate') && dir === DOWN) ? v : 0
     return 0
   }
-  private conducted(i: number, forWire: boolean, replaced?: Set<number>) {
+  private conducted(i: number, forWire: boolean) {
     if (this.moving.has(i)) return 0
     let max = 0
     for (let d = 0; d < 6; d++) {
       const j = this.near(i, d)
-      if (j >= 0 && !replaced?.has(j))
-        max = Math.max(max, this.output(j, d ^ 1, forWire || this.kind[j] !== 'wire'))
+      if (j >= 0) max = Math.max(max, this.output(j, d ^ 1, forWire || this.kind[j] !== 'wire'))
     }
     return max
   }
-  private read(i: number, d: number, dust = false, replaced?: Set<number>) {
+  private read(i: number, d: number, dust = false) {
     const j = this.near(i, d)
-    if (j < 0 || this.moving.has(j) || replaced?.has(j)) return 0
+    if (j < 0 || this.moving.has(j)) return 0
     if (dust && this.kind[j] === 'wire') return d < 4 ? Math.max(0, this.power[j] - 1) : 0
-    return Math.max(
-      this.output(j, d ^ 1),
-      this.conductor[j] ? this.conducted(j, dust, replaced) : 0,
-    )
+    return Math.max(this.output(j, d ^ 1), this.conductor[j] ? this.conducted(j, dust) : 0)
   }
   private inputPower(i: number, dust = false) {
     let p = 0
     for (let d = 0; d < 6 && p < 15; d++) p = Math.max(p, this.read(i, d, dust))
-    if (dust) for (const j of this.slopes.get(i) ?? []) p = Math.max(p, this.power[j] - 1)
+    if (dust) {
+      for (const { wire, above } of this.slopes.get(i) ?? []) {
+        if (this.solidAt(this.near(above ? i : wire, UP))) continue
+        // A transparent support (glass, top slab) only transmits uphill.
+        if (above && !this.solidAt(this.near(wire, DOWN))) continue
+        p = Math.max(p, this.power[wire] - 1)
+      }
+    }
     return p
   }
   private rear(i: number) {
@@ -695,9 +729,11 @@ export class Circuit {
   }
   // Reconnect changed faces in both directions, keeping block and probe indices.
   private relocate(ids: number[], edit: () => void, silent = -1) {
+    const wires = new Set<number>()
     for (const j of ids) {
       const cell = this.cells[j]
       if (cell.hidden) continue
+      this.dustNeighbors(j, wires)
       if (j !== silent) this.notify(j)
       this.index.delete(cell.pos.join())
       for (let d = 0; d < 6; d++) {
@@ -721,6 +757,8 @@ export class Circuit {
         if (other >= 0) this.adjacent[other * 6 + (d ^ 1)] = j
       }
     }
+    for (const j of ids) if (!this.cells[j].hidden) this.dustNeighbors(j, wires)
+    for (const wire of wires) this.connectDust(wire)
     for (const j of ids) if (!this.cells[j].hidden) this.notify(j)
   }
   private resolvePiston(i: number, extend: boolean) {
@@ -770,7 +808,8 @@ export class Circuit {
       return
     }
     this.onWrite?.(i, 0, 0, {}, inMotion ? '移动中点燃 · 保留移动副本' : 'TNT 点燃')
-    if (!inMotion)
+    if (inMotion) this.moving.add(i)
+    else
       this.relocate([i], () => {
         this.cells[i].hidden = true
       })
@@ -778,44 +817,39 @@ export class Circuit {
   private movingUpdates(payload: number[], move: number) {
     // Piston placements snapshot the payload before replacing the original
     // blocks. During placement, an update can still reach the old TNT.
-    if (!this.world || !payload.some((j) => this.kind[j] === 'tnt')) return
-    const replaced = new Set<number>()
-    const triggered = new Set<number>()
-    const ignite = (tnt: number) => {
-      if (
-        this.kind[tnt] !== 'tnt' ||
-        !payload.includes(tnt) ||
-        replaced.has(tnt) ||
-        triggered.has(tnt)
-      )
-        return
-      if (!neighborOrder.some((d) => this.read(tnt, d, false, replaced))) return
-      triggered.add(tnt)
-      this.prime(tnt, true)
-    }
+    const hasTnt = this.world && payload.some((j) => this.kind[j] === 'tnt')
+    if (!hasTnt && !payload.some((j) => this.kind[j] === 'observer' && this.power[j])) return
+    // Replace from the far end. A removed observer can update a note block
+    // and an entire dust line before the piston reaches the original TNT.
+    // Mask replaced cells from signal reads until relocate commits the move.
     for (const j of payload) {
       const old = this.near(j, move)
-      if (old < 0) continue
-      replaced.add(old)
+      if (old < 0 || !payload.includes(old)) continue
+      this.moving.add(old)
       // Removing a lit observer with a pending tick notifies its output
       // position and that position's neighbors, even when it is air.
       if (this.kind[old] === 'observer' && this.power[old] && this.events.has(old)) {
-        const out = shift(this.cells[old].pos, this.facing[old] ^ 1)
-        ignite(this.at(out))
-        for (const d of neighborOrder) if (d !== this.facing[old]) ignite(this.at(shift(out, d)))
+        this.notify(old, 'output')
+        this.settle(payload)
       }
+      if (!hasTnt) continue
       for (const face of neighborOrder) {
         const fan = this.near(old, face)
         if (
           fan < 0 ||
-          replaced.has(fan) ||
+          this.moving.has(fan) ||
           this.facing[fan] !== face ||
           !this.cells[fan].id.endsWith('_coral_wall_fan')
         )
           continue
-        for (const d of neighborOrder) ignite(this.near(fan, d))
+        for (const d of neighborOrder) {
+          const n = this.near(fan, d)
+          if (this.kind[n] === 'tnt' && payload.includes(n)) this.enqueue(n, false, fan)
+        }
+        this.settle(payload)
       }
     }
+    for (const j of payload) this.moving.delete(j)
   }
   private trapdoorConnection(i: number, removing = false) {
     // An open trapdoor presents a full vertical face opposite its facing.
@@ -841,24 +875,43 @@ export class Circuit {
           attached ? '侧面连接' : '侧面断开',
         )
     } else if (c.id.endsWith('_wall') && c.state[face] !== undefined) {
+      this.updateWall(j, face, attached, i)
+    }
+  }
+  private updateWall(start: number, face: string, attached: boolean, source: number) {
+    // The shape of each course depends on the bottom of the one above it.
+    // Stop at the first unchanged wall, including on the falling edge.
+    for (let j = start; j >= 0 && !this.moving.has(j); j = this.near(j, DOWN)) {
+      const c = this.cells[j]
+      if (!c.id.endsWith('_wall')) break
       const top = this.near(j, UP)
+      if (this.micro?.deep)
+        this.micro.block(j, 'pp', '墙体连接检查', this.cells[j === start ? source : top].pos)
+      const wall = this.cells[top]?.id.endsWith('_wall') && !this.moving.has(top)
       const covered =
         top >= 0 &&
         !this.moving.has(top) &&
         (this.conductor[top] ||
           this.kind[top] === 'observer' ||
           this.cells[top].id.endsWith('glass'))
-      const side = attached ? (covered ? 'tall' : 'low') : 'none'
-      if (this.micro?.deep) this.micro.block(j, 'pp', '墙体连接检查', this.cells[i].pos)
-      if (side === c.state[face]) return
-      const sides: Props = { ...c.state, [face]: side }
+      const sides: Props = {}
+      for (const key of names.slice(0, 4)) {
+        const connected = j === start && key === face ? attached : c.state[key] !== 'none'
+        const high = covered || (wall && this.cells[top].state[key] !== 'none')
+        sides[key] = connected ? (high ? 'tall' : 'low') : 'none'
+      }
       const { north, south, west, east } = sides
       const asymmetric =
         (north === 'none') !== (south === 'none') || (west === 'none') !== (east === 'none')
       const tall = (north === 'tall' && south === 'tall') || (east === 'tall' && west === 'tall')
       const post =
-        asymmetric || [north, south, east, west].every((v) => v === 'none') || (!tall && covered)
-      this.write(j, this.power[j], { [face]: side, up: String(post) }, '墙体连接更新')
+        (wall && this.cells[top].state.up === 'true') ||
+        asymmetric ||
+        [north, south, east, west].every((v) => v === 'none') ||
+        (!tall && covered)
+      sides.up = String(post)
+      if (Object.keys(sides).every((key) => sides[key] === c.state[key])) break
+      this.write(j, this.power[j], sides, '墙体连接更新')
     }
   }
   private baseConnections(i: number, retracted: boolean) {
@@ -925,8 +978,10 @@ export class Circuit {
       if (this.kind[j] === 'hatch') this.trapdoorConnection(j, true)
       this.queueWater(j)
     }
+    // The moved row notifies its old positions before the head notifies its
+    // neighbors. This order determines which QC requests enter the BE queue first.
     this.relocate(
-      [head, ...payload],
+      [...payload, head],
       () => {
         const h = this.cells[head]
         h.pos = shift(cell.pos, dir)
@@ -972,6 +1027,7 @@ export class Circuit {
     const step = first ? ' · 前半程' : ' · 后半程'
     if (m.base >= 0 && !extending) {
       this.motionTicker(m.base, '收回底座' + step)
+      if (ignore) this.world!.push(m.base, m.move, first, ignore, this.plateContact)
       this.world?.retract(m.base, m.head, first ? 0.5 : 1)
     }
     for (const j of faces) {
@@ -1030,6 +1086,9 @@ export class Circuit {
     for (const j of payload) {
       if (!forced) this.motionTicker(j, '被推方块 · 到位')
       this.moving.delete(j)
+      const wires = new Set<number>()
+      this.dustNeighbors(j, wires)
+      for (const wire of wires) this.connectDust(wire)
       this.micro?.block(
         j,
         'move',
@@ -1125,7 +1184,7 @@ export class Circuit {
     for (const m of this.motionOrder) this.advanceMotion(m.base, m)
     this.settle()
   }
-  private settle() {
+  private settle(payload?: number[]) {
     let count = 0
     for (let e = this.dirty.next(); e !== undefined; e = this.dirty.next()) {
       const i = typeof e === 'number' ? e : e.i
@@ -1187,7 +1246,7 @@ export class Circuit {
         this.micro?.block(i, 'queue', signal ? 'BE · 请求伸出' : 'BE · 请求收回')
         this.changed.add(i)
       } else if (k === 'tnt') {
-        if (!this.initializing) this.prime(i, false)
+        if (!this.initializing) this.prime(i, !!payload?.includes(i))
       } else if (k === 'crafter') {
         // No quasi-connectivity. Falling power resets the visible state but
         // cannot cancel an already scheduled craft.
@@ -1243,7 +1302,11 @@ export class Circuit {
         if (this.inputPower(i)) this.write(i, 15, { lit: 'true' })
         else if (on) this.schedule(i, 4, 'fall')
       } else if (k === 'bulb' || k === 'note' || k === 'hatch' || k === 'gate') {
-        if (this.initializing && k === 'hatch' && (s.powered === 'true' || s.powered === 'false'))
+        if (
+          this.initializing &&
+          (k === 'hatch' || k === 'note') &&
+          (s.powered === 'true' || s.powered === 'false')
+        )
           continue
         const active = !!this.inputPower(i)
         if (active !== (s.powered === 'true')) {
@@ -1474,6 +1537,8 @@ export class Circuit {
     if (control === 'update' || control === 'neighbors') {
       if (control === 'update') this.enqueue(i, true)
       else for (const d of neighborOrder) this.enqueue(this.near(i, d), true, i)
+    } else if (k === 'hatch' && control === 'toggle' && isInput(k, this.cells[i].id)) {
+      this.write(i, this.power[i], { open: String(s.open !== 'true') })
     } else if (k === 'gate') {
       const open = s.open !== 'true'
       this.write(i, open ? 15 : 0, { open: String(open) })

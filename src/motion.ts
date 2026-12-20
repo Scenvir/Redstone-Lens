@@ -593,7 +593,7 @@ export class MotionWorld {
     for (const i of this.retracting.keys()) if (close(i)) return true
     return false
   }
-  private clip(b: Body, axis: number, amount: number, ignore?: Set<number>) {
+  private clip(b: Body, axis: number, amount: number, ignore?: Set<number>, base?: number) {
     if (!amount) return ''
     const [x, y, z] = b.pos,
       r = b.radius
@@ -654,7 +654,8 @@ export class MotionWorld {
           )
             continue
           if (offset) for (let k = 0; k < 3; k++) cell[k] += offset[k]
-          for (const box of retreat ?? collision(block)) {
+          // During the head's own push only the shortened base can block it.
+          for (const box of retreat && i === base ? [retreat[0]] : (retreat ?? collision(block))) {
             if (
               cell.some(
                 (base, k) =>
@@ -688,8 +689,11 @@ export class MotionWorld {
     const axis = direction < 2 ? 0 : direction < 4 ? 2 : 1
     const sign = delta[direction][axis]
     const c = this.cells[index]
-    const p = shift(c.pos, direction, first ? -1 : -0.5)
-    const boxes = collision(c)
+    // Retracting head boxes are already offset relative to the base. The
+    // stationary foot is not swept, but still participates in clipping.
+    const retreat = this.retracting.get(index)
+    const p = retreat ? c.pos : shift(c.pos, direction, first ? -1 : -0.5)
+    const boxes = retreat ? retreat.slice(1) : collision(c)
     if (!boxes.length) return
     for (const b of this.bodies.values()) {
       if (b.state === 'hit' || b.state === 'outside' || b.state === 'portal') continue
@@ -740,13 +744,26 @@ export class MotionWorld {
       if (!amount) continue
       let used = this.pistonDeltas.get(b)
       if (!used) this.pistonDeltas.set(b, (used = [0, 0, 0]))
-      const prior = used[axis]
-      used[axis] = Math.max(-0.51, Math.min(0.51, prior + sign * amount))
-      const distance = used[axis] - prior
-      if (Math.abs(distance) <= 1e-5) continue
       const before = b.pos[axis]
-      const stop = this.clip(b, axis, distance, ignore)
-      if (stop) b.velocity[axis] = 0
+      const displace = (request: number) => {
+        const prior = used[axis]
+        used[axis] = Math.max(-0.51, Math.min(0.51, prior + request))
+        const distance = used[axis] - prior
+        if (Math.abs(distance) <= 1e-5) return ''
+        const stop = this.clip(b, axis, distance, ignore, retreat ? index : undefined)
+        if (stop) b.velocity[axis] = 0
+        return stop
+      }
+      const stop = displace(sign * amount)
+      if (retreat) {
+        // PistonMovingBlockEntity.fixEntityWithinPistonBase pushes an entity
+        // back out through the front unless it overlaps the rear face.
+        const min = b.pos[axis] - (axis === 1 ? 0 : r)
+        const max = b.pos[axis] + (axis === 1 ? b.height : r)
+        const depth = sign > 0 ? max - p[axis] : p[axis] + 1 - min
+        if (min < p[axis] + 1 && max > p[axis] && depth < 1.01)
+          displace(-sign * (Math.min(depth + 0.01, 0.5) + 0.01))
+      }
       const moved = b.pos[axis] - before
       if (Math.abs(moved) > epsilon) b.state = 'air'
       if (this.micro)
@@ -754,7 +771,7 @@ export class MotionWorld {
           b,
           (carry ? '蜂蜜块携带' : launch ? '黏液块弹射' : '活塞推挤') +
             ' · 向' +
-            ['东', '西', '南', '北', '上', '下'][direction] +
+            ['东', '西', '南', '北', '上', '下'][moved * sign < 0 ? direction ^ 1 : direction] +
             ' ' +
             Math.abs(+moved.toFixed(5)) +
             ' 格' +

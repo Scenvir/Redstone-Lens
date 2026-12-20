@@ -108,6 +108,35 @@ test('diode output around an empty position reaches a QC piston on both edges', 
   }
 })
 
+test('comparator strength changes reach dust without pulsing an observer on the comparator', () => {
+  for (const mode of ['compare', 'subtract']) {
+    const s = new Circuit([
+      cell('daylight_detector', [-1, 0, 0], { power: '0' }),
+      cell('comparator', [0, 0, 0], { facing: 'west', mode, powered: 'false' }),
+      dust([1, 0, 0]),
+      cell('observer', [0, 0, 1], { facing: 'north', powered: 'false' }),
+      cell('observer', [2, 0, 0], { facing: 'west', powered: 'false' }),
+    ])
+    // Java 1.21.4 and 26.4 only pulse the direct watcher when powered changes.
+    for (const level of [13, 14, 13, 15, 14, 0]) {
+      const poweredChanged = Boolean(s.power[1]) !== Boolean(level)
+      s.input(0, 'level', level)
+      s.step(2)
+      assert.equal(s.power[1], level)
+      assert.equal(s.power[2], level)
+      s.step(2)
+      assert.equal(s.power[3], poweredChanged ? 15 : 0)
+      assert.equal(s.power[4], 15)
+      s.step(2)
+      assert.deepEqual([...s.power.slice(3, 5)], [0, 0])
+    }
+    s.input(1, 'cycle')
+    s.step(2)
+    assert.equal(s.power[3], 15)
+    assert.equal(s.power[4], 0)
+  }
+})
+
 test('a side observer state change alone does not wake a latched piston', () => {
   const s = new Circuit([
     piston(),
@@ -150,6 +179,44 @@ test('a piston pushing its own QC source away retracts after head completion, no
     assert.equal(s.power[0], level)
     assert.deepEqual(s.cells[2].pos, [2, 1, 0])
   }
+})
+
+test('a torch due during an observer handoff stays off for the full 4 gt receiver pulse', () => {
+  // Pro receiver: stand in for two hopper pickups 2 gt apart. The repeaters
+  // on the comparator outputs give those comparators priority over observers.
+  const s = new Circuit([
+    switchAt([7, 2, 5]),
+    switchAt([8, 2, 4]),
+    cell('redstone_wall_torch', [5, 2, 2], { facing: 'west', lit: 'true' }),
+    cell('repeater', [4, 2, 2], { facing: 'east', delay: '2', powered: 'true' }),
+    cell('comparator', [6, 2, 5], { facing: 'east', mode: 'compare', powered: 'false' }),
+    cell('comparator', [9, 2, 4], { facing: 'west', mode: 'compare', powered: 'false' }),
+    cell('observer', [6, 2, 4], { facing: 'south', powered: 'false' }),
+    cell('observer', [9, 2, 3], { facing: 'south', powered: 'false' }),
+    cell('repeater', [5, 2, 5], { facing: 'east', delay: '1', powered: 'false' }),
+    cell('repeater', [10, 2, 4], { facing: 'west', delay: '1', powered: 'false' }),
+    cell('stone', [6, 2, 2]),
+    cell('stone', [6, 2, 3]),
+    cell('glass', [7, 2, 2]),
+    cell('glass', [8, 2, 2]),
+    cell('stone', [9, 2, 2]),
+    dust([6, 3, 3]),
+    ...[6, 7, 8, 9].map((x) => dust([x, 3, 2])),
+  ])
+  const edges = []
+  s.onWrite = (i, before, after) => {
+    if ((i === 2 || i === 3) && before !== after) edges.push([s.tick, i, after])
+  }
+  s.input(0, 'toggle')
+  s.step(2)
+  s.input(1, 'toggle')
+  s.step(12)
+  assert.deepEqual(edges, [
+    [6, 2, 0],
+    [10, 3, 0],
+    [10, 2, 15],
+    [14, 3, 15],
+  ])
 })
 
 test('torch notifications wake a diagonal QC piston on both edges', () => {

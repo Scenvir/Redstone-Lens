@@ -44,7 +44,7 @@ export function pistonLayout(source: Cell[]): Cell[] {
         : undefined
     if (head === undefined) {
       head = cells.length
-      const hidden = !extended || at !== undefined
+      const hidden = !extended || !!c.explicitHeads || at !== undefined
       cells.push({
         id: 'piston_head',
         pos,
@@ -89,7 +89,7 @@ function movable(c: Cell) {
   if (wetPayload(c.id)) return true
   if (c.state.waterlogged === 'true') return false
   if (
-    /^(?:composter|chiseled_quartz_block|quartz_pillar|tnt|[a-z_]+_(?:fence_gate|coral_wall_fan))$/.test(
+    /^(?:powder_snow|composter|chiseled_quartz_block|quartz_pillar|tnt|[a-z_]+_(?:fence_gate|coral_wall_fan))$/.test(
       c.id,
     )
   )

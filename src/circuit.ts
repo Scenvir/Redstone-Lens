@@ -24,6 +24,8 @@ export type Cell = {
   analog?: number
   saved?: number
   head?: number
+  // In an imported projection, an absent head can be outside the selection.
+  explicitHeads?: boolean
   boxSlot?: number
   // Item shell of a breakable box. Live contents always come from stock.
   deployed?: Item
@@ -189,8 +191,11 @@ export function component(id: string) {
       return 'passive'
   }
 }
-export const isInput = (kind: string) =>
-  ['lever', 'button', 'plate', 'analog', 'observer', 'note', 'gate'].includes(kind)
+export const isPulseInput = (kind: string) => ['lever', 'button', 'plate', 'analog'].includes(kind)
+export const isInput = (kind: string, id?: string) =>
+  isPulseInput(kind) ||
+  ['observer', 'note', 'gate'].includes(kind) ||
+  (kind === 'hatch' && !!id && id !== 'iron_trapdoor' && !id.includes(':'))
 export function readLevel(id: string, state: Props) {
   const k = component(id)
   if (k === 'gate') return state.open === 'true' ? 15 : 0
@@ -237,6 +242,7 @@ export function describeCircuit(parts: Part[], net: Network) {
     const id = simple(p.id)
     if (p.kind === 'entity') continue
     const cell: Cell = { id, pos: p.pos, state: p.state }
+    if (component(id) === 'piston' && p.state.extended === 'true') cell.explicitHeads = true
     if (p.nbt || !p.id.startsWith('minecraft:')) cell.fixed = true
     if (isStorage(p)) {
       cell.storage = true
