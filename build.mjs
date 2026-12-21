@@ -46,5 +46,5 @@ await build({
   legalComments: 'inline',
   footer: { js: '/*\n' + readFileSync('node_modules/fflate/LICENSE', 'utf8') + '\n*/' },
 })
-for (const file of ['lens-cli.mjs', 'lens.d.mts', 'example.mjs'])
+for (const file of ['lens-cli.mjs', 'door-report.mjs', 'lens.d.mts', 'example.mjs'])
   copyFileSync('api/' + file, 'dist/' + file)

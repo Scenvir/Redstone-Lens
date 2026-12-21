@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { check } from './vanilla/compare.mjs'
 
-test('daylight exception only applies to the captured value pair, detector and ticks', () => {
+test('detector differences fail the same strict comparison as other state, queue and edge changes', () => {
   const c = {
     name: 'sky_true,3',
     end: 21,
@@ -19,10 +19,11 @@ test('daylight exception only applies to the captured value pair, detector and t
     edges: [],
   }
   const got = { s: [...Array(20).fill('0,0'), '1,0', '1,0'], q: Array(22).fill(''), m: [] }
-  assert.deepEqual(check(c, ref, got), { known: 2, first: undefined })
+  assert.equal(check(c, ref, got).first.block, 'daylight_detector')
+  got.s[20] = '2,0'
   got.s[21] = '2,0'
-  assert.deepEqual(check(c, ref, got), { known: 1, first: undefined })
-  got.s[21] = '1,15'
+  assert.equal(check(c, ref, got).first, undefined)
+  got.s[21] = '2,15'
   assert.deepEqual(check(c, ref, got).first, {
     name: c.name,
     tick: 21,

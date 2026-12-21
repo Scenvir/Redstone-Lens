@@ -5,8 +5,11 @@ import { capacity, known, nested, slotCount, type Network } from './inspection.t
 import { sameData, simple, type Item, type Part, type Vec } from './litematic.ts'
 import { delta, directions, shift } from './pistons.ts'
 import type { MotionWorld, Cart } from './motion.ts'
-import { furnaceState, fuelTicks, resultOf, type Furnace } from './furnace.ts'
+import { mechanics, songOf, type Mechanics, type Song } from './vanilla.ts'
+import { cookTime, furnaceState, fuelTicks, resultOf, type Furnace } from './furnace.ts'
 import { crafterState, craftResult, type Crafter } from './crafter.ts'
+import { compostLayers } from './composter.ts'
+import { positionKey } from './spatial.ts'
 
 export type Stock = {
   items: Item[]
@@ -14,6 +17,7 @@ export type Stock = {
   pair?: number
   second?: boolean
   readyAt: number
+  player?: { remaining: number; position: number; startAfter: number }
   furnace?: Furnace
   crafter?: Crafter
 }
@@ -43,11 +47,11 @@ export type FlowTotals = {
   }
 }
 const supported =
-  /^(?:crafter|furnace|hopper|dropper|dispenser|chest|trapped_chest|barrel|(?:[a-z_]+_)?shulker_box)$/
+  /^(?:crafter|furnace|blast_furnace|smoker|hopper|dropper|dispenser|chest|trapped_chest|(?:[a-z_]+_)?copper_chest|barrel|(?:[a-z_]+_)?shulker_box)$/
 
 // The source NBT remains untouched. Only confirmed slots and vanilla's
 // typed empty shulker box can be interpreted as free capacity.
-export function prepareStock(parts: Part[], cells: Cell[], net: Network) {
+export function prepareStock(parts: Part[], cells: Cell[], net: Network, version = 0) {
   const ids = new Map<Part, number>()
   let count = 0
   for (const p of parts) if (p.kind === 'block') ids.set(p, count++)
@@ -56,6 +60,39 @@ export function prepareStock(parts: Part[], cells: Cell[], net: Network) {
     const c = cells[i]
     if (!c.storage) continue
     const k = simple(p.id)
+    if (p.id === 'minecraft:jukebox') {
+      const item = p.items[0]
+      const table = mechanics(version || p.dataVersion)
+      const song = item && songOf(item, table)
+      if (
+        p.items.length > 1 ||
+        (item
+          ? !song || item.count !== 1 || p.state.has_record === 'false'
+          : p.state.has_record !== 'false')
+      ) {
+        excluded++
+        continue
+      }
+      const n = p.nbt ?? {}
+      const elapsed = Number(
+        n.ticks_since_song_started ??
+          (n.IsPlaying ? Number(n.TickCount) - Number(n.RecordStartTick) : NaN),
+      )
+      const remaining =
+        song && Number.isInteger(elapsed) && elapsed >= 0 && elapsed < song.ticks + 20
+          ? song.ticks + 20 - elapsed + 1
+          : 0
+      const position = Number.isInteger(n.playlist_position) ? n.playlist_position : -1
+      c.stock = {
+        size: 1,
+        items: item ? [withCount(item, 1, 0)] : [],
+        readyAt: 0,
+        player: { remaining, position, startAfter: 0 },
+      }
+      c.saved = remaining ? 15 : 0
+      c.analog = song?.signal ?? 0
+      continue
+    }
     const size = slotCount(k)
     const pair = net.pairs.get(p)
     const crafter = k === 'crafter' ? crafterState(p) : undefined
@@ -96,7 +133,9 @@ export function prepareStock(parts: Part[], cells: Cell[], net: Network) {
     }
     c.stock = {
       size,
-      ...(k === 'furnace' ? { furnace: furnaceState(p.nbt) } : {}),
+      ...(['furnace', 'blast_furnace', 'smoker'].includes(k)
+        ? { furnace: furnaceState(p.nbt, k) }
+        : {}),
       ...(crafter ? { crafter } : {}),
       items: p.items.slice().sort((a, b) => a.slot - b.slot),
       readyAt: k === 'hopper' && Number.isSafeInteger(cooldown) ? Math.max(0, cooldown) : 0,
@@ -129,13 +168,38 @@ function matches(a: Item, b: Item) {
     a.data.Damage === b.data.Damage
   )
 }
-function withCount(item: Item, count: number, slot = item.slot): Item {
+export function withCount(item: Item, count: number, slot = item.slot): Item {
   const data = { ...item.data, Slot: slot }
   if ('slot' in data) data.slot = slot
   if ('Count' in data) data.Count = count
   if (!('Count' in data) || 'count' in data) data.count = count
   return { id: item.id, count, slot, data }
 }
+// One launch point per slot. Reserve capacity for each remaining stack
+// before splitting a large stack into groups of 10..30 items.
+export function scatterInventory(
+  world: MotionWorld,
+  pos: Vec,
+  items: Item[],
+  random: () => number,
+) {
+  let spare = world.freeSlots() - items.length
+  for (const it of items) {
+    const point = pos.map((x, k) => Math.floor(x) + (k === 1 ? 0 : 0.125) + random() * 0.75) as Vec
+    let left = it.count
+    while (left > 0) {
+      const amount = spare > 0 ? Math.min(left, 10 + Math.floor(random() * 21)) : left
+      const velocity = point.map(
+        (_, k) => (k === 1 ? 0.2 : 0) + (random() - random()) * 0.11485,
+      ) as Vec
+      if (!world.spawn([...point], velocity, withCount(it, amount, 0))) return false
+      left -= amount
+      if (left) spare--
+    }
+  }
+  return true
+}
+
 function storeStack(items: Item[], size: number, item: Item, count: number, only = -1) {
   let left = count
   const cap = capacity(item)
@@ -217,7 +281,7 @@ function contents(it: Item, size: number) {
     return
   return items.sort((a, b) => a.slot - b.slot)
 }
-function packedBox(box: Item, items: Item[]) {
+export function packedBox(box: Item, items: Item[]) {
   const data = { ...box.data }
   const raw = items.map((it) => withCount(it, it.count).data)
   if (data.tag?.BlockEntityTag || (!data.components && 'Count' in data)) {
@@ -241,7 +305,12 @@ function packedBox(box: Item, items: Item[]) {
   return { ...box, data }
 }
 type Port = {
+  noDrops?: boolean
+  table: Mechanics
+  music: (i: number, playing: boolean, occupied: boolean, detail: string) => void
   chunks: ChunkSchedule
+  moving: ReadonlySet<number>
+  compost: (i: number, level: number) => void
   cells: Cell[]
   facing: Int8Array
   near: (i: number, d: number) => number
@@ -249,6 +318,7 @@ type Port = {
   world?: MotionWorld
   review?: (kind: 'stock' | 'special' | 'physics', i: number) => void
   waterlog: (i: number, wet: boolean) => void
+  pourWater: (i: number) => void
   setOccupied: (index: number, occupied: boolean) => void
   flush: () => void
   update: (i: number, detail?: string) => void
@@ -260,23 +330,41 @@ type Port = {
 export class Transport {
   micro?: MicroLog
   private port: Port
+  private players: number[] = []
   private hoppers: number[] = []
+  private full: Uint8Array
   // The test world registers block entities in placement order. A projection
   // cannot recover the original world's ticker list, so use its block order.
-  private tickers: number[] = []
+  private tickers = new Set<number>()
   private dirty = new Set<number>()
   private paused = new Set<number>()
-  private seed = 0x52f06d
+  private seed: number
   private now = 0
   totals: FlowTotals = { moved: 0, ejected: 0, collected: 0, limited: 0 }
-  constructor(port: Port) {
+  constructor(port: Port, seed: number) {
+    this.seed = seed
     this.port = port
+    if (port.world) port.world.merge = (index, pos, stack) => this.mergeDrop(index, pos, stack)
+    this.full = new Uint8Array(port.cells.length)
     for (const [i, c] of port.cells.entries()) {
-      if (c.id === 'daylight_detector' && port.daylight) this.tickers.push(i)
+      if (c.id === 'daylight_detector' && port.daylight) this.tickers.add(i)
       if (!c.stock) continue
-      if (c.stock.furnace || c.stock.crafter || c.id === 'hopper') this.tickers.push(i)
+      if (c.stock.furnace || c.stock.crafter || c.id === 'hopper') this.tickers.add(i)
       // Each half has its own slots. Both halves share one fullness signal.
       c.stock = { ...c.stock, items: c.stock.items.slice() }
+      this.refreshFull(i)
+      if (c.stock.player) {
+        this.players.push(i)
+        c.stock.player = { ...c.stock.player }
+        const above = port.cells[port.near(i, 4)]
+        if (port.table.playlist.size || c.state.playlist_mode !== undefined)
+          c.state.playlist_mode = String(
+            !!above &&
+              port.table.playlist.has(above.id) &&
+              (!above.state.type || above.state.type === 'single'),
+          )
+        if (c.stock.items.length || c.state.playlist_mode === 'true') this.tickers.add(i)
+      }
       if (c.stock.furnace) {
         c.stock.furnace = { ...c.stock.furnace }
       }
@@ -286,15 +374,152 @@ export class Transport {
       }
     }
   }
+  get active() {
+    return this.tickers.size > 0
+  }
+  detach(i: number) {
+    this.tickers.delete(i)
+    this.full[i] = 0
+    const cell = this.port.cells[i]
+    if (cell.stock) {
+      cell.stock.items = []
+      cell.analog = 0
+      this.dirty.add(i)
+    }
+    this.paused.delete(i)
+    const other = this.port.cells[i].stock?.pair
+    if (other !== undefined && !this.port.cells[other].hidden) {
+      const cell = this.port.cells[other]
+      delete cell.stock!.pair
+      delete cell.stock!.second
+      cell.state.type = 'single'
+      this.changed(other)
+    }
+  }
+  musicLookahead() {
+    let next = Infinity
+    for (const i of this.players) {
+      const c = this.port.cells[i]
+      if (c.hidden) continue
+      const remaining = c.stock!.player!.remaining
+      if (remaining && this.port.chunks.blocks(c.pos)) next = Math.min(next, remaining)
+    }
+    return Number.isFinite(next) ? next : 0
+  }
+  private play(i: number, item: Item, song: Song, skipThisTick = false) {
+    const c = this.port.cells[i],
+      s = c.stock!,
+      player = s.player!
+    s.items = [withCount(item, 1, 0)]
+    player.remaining = song.ticks + 21
+    // A previously empty standalone jukebox registered during TE starts
+    // ticking next gt. Scheduled dropper insertion still precedes TE.
+    player.startAfter = skipThisTick && !this.tickers.has(i) ? this.now : 0
+    this.tickers.add(i)
+    c.analog = song.signal
+    this.dirty.add(i)
+    this.port.music(i, true, true, '开始播放 · ' + simple(item.id))
+  }
+  private tickPlayer(i: number) {
+    const { cells, table, near } = this.port
+    const c = cells[i],
+      s = c.stock!,
+      player = s.player!
+    if (player.startAfter >= this.now) return
+    const wasPlaying = player.remaining > 0
+    if (wasPlaying && --player.remaining > 0) return
+    const current = s.items[0]
+    if (c.state.playlist_mode === 'true') {
+      const above = near(i, 4),
+        box = cells[above]?.stock
+      if (box && !box.player && box.pair === undefined) {
+        const pos = Math.max(-1, Math.min(player.position, box.size))
+        const discs = box.items.filter((it) => songOf(it, table) !== undefined)
+        const next = discs.find((it) => it.slot > pos) ?? discs[0]
+        if (next) {
+          const song = songOf(next, table)
+          if (song && next.count === 1) {
+            player.position = next.slot
+            const index = box.items.indexOf(next)
+            if (current) box.items[index] = withCount(current, 1, next.slot)
+            else box.items.splice(index, 1)
+            this.changed(above, '唱片机换碟 · 槽位 ' + (next.slot + 1))
+            this.totals.moved += current ? 2 : 1
+            this.play(i, next, song)
+            return
+          }
+          this.port.review?.('special', i)
+        } else {
+          player.position = -1
+          if (current) {
+            const song = songOf(current, table)
+            if (song) {
+              this.play(i, current, song)
+              return
+            }
+          }
+        }
+      }
+    }
+    if (wasPlaying) this.port.music(i, false, true, '唱片播放结束')
+  }
   private random() {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0
     return this.seed / 4294967296
+  }
+  // Composters expose a temporary sided container, not a block entity.
+  // Giving them a permanent Stock would prevent pistons from moving them.
+  private composter(i: number) {
+    return this.port.cells[i]?.id === 'composter' && !this.port.moving.has(i)
+  }
+  private container(i: number) {
+    const cell = this.port.cells[i]
+    return cell?.storage || cell?.id === 'jukebox' || this.composter(i)
+  }
+  private feedComposter(i: number, item: Item, direction: number) {
+    const level = Number(this.port.cells[i].state.level ?? 0)
+    if (direction !== 5 || !Number.isInteger(level) || level < 0 || level >= 7) return false
+    const layers = compostLayers(item, level, () => this.random(), this.port.table)
+    if (layers === null) {
+      this.port.review?.('special', i)
+      return null
+    }
+    if (layers === undefined) return false
+    if (layers) this.port.compost(i, Math.min(7, level + layers))
+    else this.micro?.block(i, 'move', '堆肥消耗 1 × ' + simple(item.id) + ' · 未升层')
+    return true
+  }
+  private extractCompost(i: number, to: number | Cart) {
+    if (this.port.cells[i].state.level !== '8') return false
+    const id = 'minecraft:bone_meal'
+    const meal = { id, slot: 0, count: 1, data: { id, count: 1 } }
+    if (!(typeof to === 'number' ? this.insert(to, meal, 1, 5) : this.load(to, meal, 1)))
+      return false
+    this.port.compost(i, 0)
+    this.totals.moved++
+    if (typeof to === 'number')
+      this.micro?.block(to, 'move', '收到 1 × bone_meal', this.port.cells[i].pos)
+    else this.micro?.entity(to, '吸入 1 × bone_meal', this.port.cells[i].pos)
+    return true
   }
   private halves(i: number) {
     const stock = this.port.cells[i].stock!
     return stock.pair === undefined ? [i] : stock.second ? [stock.pair, i] : [i, stock.pair]
   }
+  // Bit 0 blocks insertion from above, bit 1 from the side. Recompute on
+  // mutation so a hopper later in the same tick sees newly freed slots.
+  private refreshFull(i: number) {
+    const s = this.port.cells[i].stock!
+    let mask = 0
+    if (s.furnace) {
+      for (const it of s.items) if (it.slot < 2 && it.count >= capacity(it)) mask |= 1 << it.slot
+    } else if (s.pair === undefined && s.items.length === s.size && !s.player) {
+      if (s.items.every((it) => it.count >= capacity(it))) mask = 3
+    }
+    this.full[i] = mask
+  }
   private changed(i: number, detail?: string) {
+    this.refreshFull(i)
     const { cells, update } = this.port
     let slots = 0,
       fill = 0
@@ -305,6 +530,14 @@ export class Transport {
       for (const it of s.items) fill += it.count / capacity(it)
     }
     const stock = cells[i].stock!
+    if (stock.player) {
+      stock.player.remaining = 0
+      if (cells[i].state.playlist_mode !== 'true') this.tickers.delete(i)
+      cells[i].analog = 0
+      this.dirty.add(i)
+      this.port.music(i, false, false, detail ?? '取出唱片')
+      return
+    }
     const signal = stock.crafter
       ? stock.crafter.disabled.length + stock.items.length
       : fill
@@ -325,6 +558,14 @@ export class Transport {
       (cells[i].id.endsWith('shulker_box') && item.id.endsWith('shulker_box'))
     )
       return 0
+    if (cells[i].stock.player) {
+      if (cells[i].stock.items.length) return 0
+      const song = songOf(item, this.port.table)
+      if (song === null && !preview) this.port.review?.('special', i)
+      if (!song) return 0
+      if (!preview) this.play(i, item, song, true)
+      return 1
+    }
     let only = -1
     if (cells[i].stock.furnace) {
       // Direction of travel: down into the top, horizontal into fuel.
@@ -332,7 +573,7 @@ export class Transport {
       else if (
         direction !== undefined &&
         direction < 4 &&
-        (fuelTicks(item) || item.id === 'minecraft:bucket')
+        (fuelTicks(item, cells[i].id, this.port.table) || item.id === 'minecraft:bucket')
       )
         only = 1
       else return 0
@@ -368,10 +609,33 @@ export class Transport {
   }
   private transfer(from: number | Cart, to: number | Cart, direction: number) {
     const { cells, world } = this.port
+    if (typeof to === 'number' && this.full[to] & (direction === 5 ? 1 : 2)) return false
+    if (typeof from === 'number' && this.composter(from))
+      return direction === 5 && this.extractCompost(from, to)
+    if (typeof from === 'number' && cells[from]?.stock?.player) {
+      // Vanilla canTakeItem requires at least one empty slot, even when
+      // a custom playable stack could merge into another occupied slot.
+      if (
+        typeof to === 'number'
+          ? cells[to]?.stock?.items.length === cells[to]?.stock?.size
+          : to.cargo.length >= 5
+      )
+        return false
+    }
+    if (typeof to === 'number' && cells[to]?.id === 'jukebox' && !cells[to].stock) {
+      const items = typeof from === 'number' ? cells[from]?.stock?.items : from.cargo
+      if (
+        cells[to].state.has_record !== 'true' &&
+        items?.some((it) => songOf(it, this.port.table) !== undefined)
+      )
+        this.port.review?.('special', to)
+      return false
+    }
+    const compost = typeof to === 'number' && this.composter(to)
     if (
       from === to ||
       (typeof from === 'number' && !cells[from]?.stock) ||
-      (typeof to === 'number' && !cells[to]?.stock)
+      (typeof to === 'number' && !cells[to]?.stock && !compost)
     )
       return false
     const sources = typeof from === 'number' ? this.halves(from) : [from]
@@ -388,7 +652,23 @@ export class Transport {
             .reverse()
         : source
       for (const it of items) {
-        const n = typeof to === 'number' ? this.insert(to, it, 1, direction) : this.load(to, it, 1)
+        if (
+          typeof to === 'number' &&
+          cells[to].stock?.player &&
+          !cells[to].stock.items.length &&
+          songOf(it, this.port.table) === null
+        ) {
+          this.port.review?.('special', to)
+          return false
+        }
+        const n =
+          typeof to !== 'number'
+            ? this.load(to, it, 1)
+            : compost
+              ? this.feedComposter(to, it, direction)
+              : this.insert(to, it, 1, direction)
+        // An unknown rule could have accepted this slot. Don't skip ahead.
+        if (n === null) return false
         if (!n) continue
         this.remove(i, it.slot)
         if (typeof to === 'number')
@@ -426,11 +706,11 @@ export class Transport {
     return n
   }
   collect(cart: Cart) {
-    const { world, cells, at } = this.port
+    const { world, at } = this.port
     if (!world || cart.id !== 'hopper_minecart' || cart.enabled === false) return
     const [x, y, z] = cart.pos
     const above = at([Math.floor(x), Math.floor(y + 1.5), Math.floor(z)])
-    const container = cells[above]?.storage
+    const container = this.container(above)
     if (container && this.transfer(above, cart, 5)) return
     for (const drop of world.drops()) {
       const [a, h, c] = drop.pos
@@ -461,7 +741,7 @@ export class Transport {
     const input = s.items.find((it) => it.slot === 0)
     const fuel = s.items.find((it) => it.slot === 1)
     const out = s.items.find((it) => it.slot === 2)
-    const id = input && resultOf(input)
+    const id = input && resultOf(input, c.id, this.port.table)
     const stack = (name: string, slot: number) => ({
       id: name,
       slot,
@@ -470,7 +750,7 @@ export class Transport {
     })
     if (!f.burn && (!fuel || !input)) f.progress = Math.max(0, f.progress - 2)
     else if (id && (!out || (out.count < capacity(out) && matches(out, stack(id, 2))))) {
-      if (!f.burn && fuel && (f.burn = fuelTicks(fuel))) {
+      if (!f.burn && fuel && (f.burn = fuelTicks(fuel, c.id, this.port.table))) {
         this.remove(i, 1)
         if (fuel.id === 'minecraft:lava_bucket') s.items.splice(1, 0, stack('minecraft:bucket', 1))
         this.changed(i, '燃烧 · ' + simple(fuel.id))
@@ -479,7 +759,7 @@ export class Transport {
       if (!f.burn) f.progress = 0
       else if (++f.progress >= f.duration) {
         f.progress = 0
-        f.duration = 200
+        f.duration = cookTime(c.id)
         this.remove(i, 0)
         if (out) s.items[s.items.indexOf(out)] = withCount(out, out.count + 1)
         else s.items.push(stack(id, 2))
@@ -560,7 +840,8 @@ export class Transport {
       target?.state.waterlogged === (pouring ? 'false' : 'true') &&
       target.state.type !== 'double'
     const slot = cell.boxSlot
-    if (!waterlog) {
+    const refill = pouring && fluid === 'water' && target?.id === 'water'
+    if (!waterlog && !refill) {
       if (pouring) {
         if (to >= 0 || slot === undefined || !cells[slot].hidden) return
       } else if (target?.id !== fluid || target.state.level !== '0') return
@@ -580,7 +861,8 @@ export class Transport {
         return '实体已达上限 · 保留液体和空桶'
       this.remove(i, item.slot)
     }
-    if (waterlog) this.port.waterlog(to, pouring)
+    if (refill) this.port.pourWater(to)
+    else if (waterlog) this.port.waterlog(to, pouring)
     else if (pouring) {
       // Reuse the placement reserved for this fixed dispenser. Clear the
       // former box identity even if a piston broke it earlier in this frame.
@@ -656,14 +938,25 @@ export class Transport {
       to = near(i, d)
     const name = simple(item.id)
     let detail: string
-    // A jukebox is a container even when empty. Non-records stay in the
-    // dropper and can still be pulled out by a hopper below. Jukebox playback
-    // and composting are outside the supported inventory types.
-    if (cell.id === 'dropper' && (cells[to]?.id === 'jukebox' || cells[to]?.id === 'composter')) {
-      this.port.review?.('special', i)
-      return '投掷未执行 · 特殊容器不参与运输，物品保留'
-    }
-    if (cell.id === 'dropper' && cells[to]?.storage) {
+    if (cell.id === 'dropper' && cells[to]?.id === 'jukebox') {
+      if (cells[to].state.has_record === 'true') return '唱片机已有唱片，物品保留'
+      const song = songOf(item, this.port.table)
+      if (song === undefined) return '唱片机不接受此物品，物品保留'
+      if (!song || !cells[to].stock?.player) {
+        this.port.review?.('special', to)
+        return '曲目或唱片机数据不完整，物品保留'
+      }
+      this.play(to, item, song)
+      this.totals.moved++
+      detail = '插入唱片 · ' + name
+    } else if (cell.id === 'dropper' && this.composter(to)) {
+      const before = cells[to].state.level
+      const accepted = this.feedComposter(to, item, d)
+      if (accepted === null) return '无法识别自定义堆肥规则，物品保留'
+      if (!accepted) return '堆肥桶不接受此次投放，物品保留'
+      this.totals.moved++
+      detail = '投入堆肥桶 · ' + name + (before === cells[to].state.level ? ' · 未升层' : '')
+    } else if (cell.id === 'dropper' && cells[to]?.storage) {
       if (!cells[to].stock) this.port.review?.('stock', i)
       if (!this.insert(to, item, 1, d)) return '投掷未执行 · 目标已满或不接受'
       this.totals.moved++
@@ -727,7 +1020,7 @@ export class Transport {
     if (!chunks.plan.center && !chunks.plan.fixed && !chunks.plan.overrides) return
     for (const index of this.hoppers) {
       const c = cells[index]
-      if (c.stock!.readyAt >= tick && !chunks.blocks(c.pos)) {
+      if (!c.hidden && c.stock!.readyAt >= tick && !chunks.blocks(c.pos)) {
         c.stock!.readyAt++
         this.paused.add(index)
       }
@@ -735,6 +1028,10 @@ export class Transport {
   }
   private breakCart(cart: Cart) {
     const world = this.port.world!
+    if (this.port.noDrops) {
+      world.replace(cart.index)
+      return
+    }
     // Reuse the cart's slot for its item. Leave everything on the cart
     // when the whole batch cannot be represented safely this tick.
     if (world.freeSlots() < cart.cargo.length) {
@@ -752,88 +1049,69 @@ export class Transport {
       shell,
     )
     this.totals.ejected++
-    // Vanilla scatters 10..30 items at a time at a common point per slot.
-    // Reserve room for every remaining slot before making an extra split.
-    let spare = world.freeSlots() - cart.cargo.length
-    for (const it of cart.cargo) {
-      const pos = cart.pos.map(
-        (x, k) => Math.floor(x) + (k === 1 ? 0 : 0.125) + this.random() * 0.75,
-      ) as Vec
-      let left = it.count
-      while (left) {
-        const amount = spare > 0 ? Math.min(left, 10 + Math.floor(this.random() * 21)) : left
-        const velocity = pos.map(
-          (_, k) => (k === 1 ? 0.2 : 0) + (this.random() - this.random()) * 0.11485,
-        ) as Vec
-        world.spawn([...pos], velocity, withCount(it, amount, 0))
-        left -= amount
-        if (left) spare--
-      }
-      this.totals.ejected += it.count
-    }
+    scatterInventory(world, cart.pos, cart.cargo, () => this.random())
+    for (const it of cart.cargo) this.totals.ejected += it.count
   }
-  private mergeDrops(world: MotionWorld) {
-    const groups = new Map<string, Array<{ index: number; pos: Vec; mergeDue?: boolean }>>()
-    for (const b of world.drops()) {
-      const it = b.item!
-      if (b.noMerge || !b.ticked || it.count === capacity(it)) continue
-      const ids = groups.get(it.id) ?? []
-      ids.push(b)
-      groups.set(it.id, ids)
-    }
-    for (const bodies of groups.values()) {
-      if (bodies.length < 2 || !bodies.some((b) => b.mergeDue)) continue
-      for (let i = 0; i < bodies.length; i++) {
-        const a = bodies[i]
-        let stack = world.item(a.index)
-        if (!stack || !a.mergeDue) continue
-        for (let j = 0; j < bodies.length; j++) {
-          if (j === i) continue
-          const b = bodies[j],
-            other = world.item(b.index)
-          if (
-            !other ||
-            stack.count + other.count > capacity(stack) ||
-            a.pos.some((n, k) => Math.abs(n - b.pos[k]) >= (k === 1 ? 0.25 : 0.75)) ||
-            !matches(stack, other)
-          )
-            continue
-          if (this.micro)
-            this.micro.entity(
-              { id: 'item', index: a.index, pos: a.pos },
-              '合并掉落物 · ' + simple(stack.id) + ' × ' + (stack.count + other.count),
-              b.pos,
-            )
-          if (other.count >= stack.count) {
-            world.replace(b.index, withCount(other, stack.count + other.count))
-            world.replace(a.index)
-            break
-          }
-          stack = withCount(stack, stack.count + other.count)
-          world.replace(a.index, stack)
-          world.replace(b.index)
-          if (stack.count === capacity(stack)) break
-        }
+  // ItemEntity merges during its own tick. Keep live positions, including
+  // those of later entities that have not yet advanced this tick.
+  private groups = new Map<string, Array<{ index: number; pos: Vec }>>()
+  private mergeDrop(index: number, pos: Vec, stack: Item) {
+    const limit = capacity(stack)
+    if (stack.count >= limit) return
+    const world = this.port.world!
+    if (!this.groups.size) {
+      for (const b of world.drops()) {
+        const it = b.item!
+        if (b.noMerge || !b.ticked || it.count >= capacity(it)) continue
+        const group = this.groups.get(it.id)
+        if (group) group.push(b)
+        else this.groups.set(it.id, [b])
       }
+    }
+    const [x, y, z] = pos
+    for (const b of this.groups.get(stack.id) ?? []) {
+      if (
+        index === b.index ||
+        Math.abs(x - b.pos[0]) >= 0.75 ||
+        Math.abs(y - b.pos[1]) >= 0.25 ||
+        Math.abs(z - b.pos[2]) >= 0.75
+      )
+        continue
+      const other = world.item(b.index)
+      if (!other || stack.count + other.count > limit || !matches(stack, other)) continue
+      this.micro?.entity(
+        { id: 'item', index, pos },
+        '合并掉落物 · ' + simple(stack.id) + ' × ' + (stack.count + other.count),
+        b.pos,
+      )
+      if (other.count >= stack.count) {
+        world.replace(b.index, withCount(other, stack.count + other.count))
+        world.replace(index)
+        break
+      }
+      stack = withCount(stack, stack.count + other.count)
+      world.replace(index, stack)
+      world.replace(b.index)
+      if (stack.count === limit) break
     }
   }
   finishEntities() {
     const { world } = this.port
     if (!world) return
-    this.mergeDrops(world)
+    this.groups.clear()
     for (const cart of world.carts()) if (world.damaged(cart)) this.breakCart(cart)
   }
   step(tick: number) {
     this.now = tick
     const { cells, world, at } = this.port
-    const carts = new Map<string, Cart>()
+    const carts = new Map<string | number, Cart>()
     if (world && this.hoppers.length)
       for (const cart of world.carts()) {
         const [x, y, z] = cart.pos
         for (let a = Math.floor(x - cart.radius); a < x + cart.radius; a++)
           for (let h = Math.floor(y); h < y + cart.height; h++)
             for (let c = Math.floor(z - cart.radius); c < z + cart.radius; c++) {
-              const key = [a, h, c].join()
+              const key = positionKey(a, h, c)
               if (!carts.has(key)) carts.set(key, cart)
             }
       }
@@ -883,6 +1161,10 @@ export class Transport {
         continue
       }
       const s = c.stock!
+      if (s.player) {
+        this.tickPlayer(i)
+        continue
+      }
       if (s.furnace) {
         this.smelt(i)
         continue
@@ -895,15 +1177,29 @@ export class Transport {
         continue
       }
       if (c.state.enabled === 'false' || s.readyAt > tick) continue
-      const d = this.port.facing[i]
-      const source = this.port.near(i, 4),
-        sink = this.port.near(i, d)
-      const target =
-        carts.size && !cells[sink]?.storage ? carts.get(shift(c.pos, d).join()) : undefined
-      const cart = carts.size ? carts.get(shift(c.pos, 4).join()) : undefined
-      let moved = !!s.items.length && this.transfer(i, target ?? sink, d)
-      if (cells[source]?.storage) {
-        if (cells[source].stock?.items.length || cells[source].stock?.pair !== undefined)
+      let moved = false
+      if (s.items.length) {
+        const d = this.port.facing[i]
+        const sink = this.port.near(i, d)
+        const target =
+          carts.size && !this.container(sink)
+            ? carts.get(positionKey(...shift(c.pos, d)))
+            : undefined
+        moved = this.transfer(i, target ?? sink, d)
+      }
+      if (this.full[i] && !moved) continue
+      const source = this.port.near(i, 4)
+      const container = this.container(source)
+      const cart =
+        carts.size && !container
+          ? carts.get(positionKey(c.pos[0], c.pos[1] + 1, c.pos[2]))
+          : undefined
+      if (container) {
+        if (
+          this.composter(source) ||
+          cells[source].stock?.items.length ||
+          cells[source].stock?.pair !== undefined
+        )
           moved = this.transfer(source, i, 5) || moved
       } else if (cart) {
         moved = this.transfer(cart, i, 5) || moved

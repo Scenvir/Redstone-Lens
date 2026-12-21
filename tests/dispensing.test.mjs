@@ -44,7 +44,8 @@ const cart = (pos, velocity = [0, 0, 0], cargo = []) => ({
   enabled: true,
   cargo,
 })
-const rail = (pos, shape = 'east_west', id = 'rail') => block(id, pos, { shape, powered: 'false' })
+const rail = (pos, shape = 'east_west', id = 'rail') =>
+  block(id, pos, { shape, powered: 'false' })
 const liveStock = (s) => inventory(s.cells, s.world.bodies.values())
 const oneDrop = (s) => Array.from(s.world.drops())[0]
 test('upside-down stairs let low items leave a water channel, including rotated corners', () => {
@@ -255,7 +256,9 @@ test('an unlocked hopper catches the box under the extending piston head on the 
     lever([7, 6, 6]),
     block('piston', [6, 6, 6], { facing: 'west', extended: 'false' }),
     box,
-    ...[6, 7, 5].map((z) => store('hopper', [5, 5, z], [], { facing: 'down', enabled: 'true' })),
+    ...[6, 7, 5].map((z) =>
+      store('hopper', [5, 5, z], [], { facing: 'down', enabled: 'true' }),
+    ),
     store('dispenser', [4, 6, 6], [], { facing: 'east', triggered: 'false' }),
     block('glass', [5, 7, 6]),
   ]
@@ -432,7 +435,10 @@ test('occupied targets, corrupt cargo, disabled physics and entity limits retain
     fire(feed(box), [], { physics: false }),
     fire(
       feed(it('minecart'), [rail([1, 1, 0])]),
-      Array.from({ length: entityLimit }, (_, index) => ({ ...cart([index + 30, 2, 0]), index })),
+      Array.from({ length: entityLimit }, (_, index) => ({
+        ...cart([index + 30, 2, 0]),
+        index,
+      })),
     ),
   ]) {
     assert.equal(s.cells[1].stock.items.length, 1)
@@ -484,7 +490,9 @@ test('vertical hull offsets differ from horizontal placement and portals have no
     block('water', [1, 0, 0]),
     block('nether_portal', [2, 0, 0]),
   ]
-  const world = new MotionWorld([], cells, (p) => cells.findIndex((c) => c.pos.join() === p.join()))
+  const world = new MotionWorld([], cells, (p) =>
+    cells.findIndex((c) => c.pos.join() === p.join()),
+  )
   for (const id of ['birch_boat', 'bamboo_raft']) {
     assert.deepEqual(world.vehicleTarget([0, 0, 0], 4, id).pos, [0.5, 2.625, 0.5])
     assert.deepEqual(world.vehicleTarget([0, 0, 0], 5, id).pos, [0.5, 0.375, 0.5])
@@ -493,6 +501,39 @@ test('vertical hull offsets differ from horizontal placement and portals have no
   world.spawn([1.8, 0.2, 0.5], [0.35, 0, 0], it('stone'))
   world.step()
   assert.ok([...world.drops()][0].pos[0] > 2)
+  world.step()
+  assert.equal([...world.drops()].length, 0)
+})
+test('a loose item exits on its next entity tick after touching a portal, freeing its slot', () => {
+  const s = new Circuit(
+    [block('nether_portal', [17, 28, 34])],
+    [
+      {
+        id: 'item',
+        index: 0,
+        pos: [18.365, 28.16778424291261, 34.522132810841626],
+        velocity: [-1, 0.09092855982407878, 0.021690155046940194],
+        small: false,
+        gravity: true,
+        item: it('white_stained_glass'),
+      },
+    ],
+  )
+  s.step()
+  assert.ok(Math.abs(s.entityReadings()[0].pos[0] - 17.365) < 1e-10)
+  s.setChunks({ fixed: {} })
+  s.step()
+  assert.equal(s.world.freeSlots(), entityLimit - 1)
+  s.setChunks({})
+  s.step()
+  assert.equal(s.world.freeSlots(), entityLimit)
+  const f = s.frame()
+  assert.equal(f.entities[0].removed, true)
+  assert.equal(f.reviews[0].kind, 'itemPortal')
+  assert.equal(f.reviews[0].tick, 3)
+  assert.equal(f.reviews[0].id, 'minecraft:white_stained_glass')
+  s.step()
+  assert.equal(s.frame().reviews[0].count, 1)
 })
 test('an upward dispenser stops a chest boat when the hull overlaps the next portal cell', () => {
   const src = feed(

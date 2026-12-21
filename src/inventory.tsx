@@ -193,6 +193,9 @@ export function StockEditor({
           {part.kind === 'block' ? '当前方块' : '当前实体'} · {part.items.length} / {size} 格
         </small>
       </h3>
+      {part.id === 'minecraft:jukebox' && (
+        <p>预装的唱片提供比较器信号。用投掷器或漏斗插入唱片可在模拟中开始播放。</p>
+      )}
       <div
         className="stockGrid"
         style={{ gridTemplateColumns: 'repeat(' + Math.min(size, size === 9 ? 3 : 9) + ',1fr)' }}

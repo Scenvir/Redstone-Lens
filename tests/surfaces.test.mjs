@@ -82,6 +82,28 @@ test('glass, panes, leaves and other blends have independent depth and opacity p
   clear(group)
 })
 
+test('live water updates remove shared faces across batches and restore them on rewind', () => {
+  const root = new Group()
+  const a = block('water', 31)
+  const b = { ...block('water', 32, 0, 0, { level: '1' }), synthetic: true, hidden: true }
+  const parts = [a, b, ...Array.from({ length: 384 }, (_, i) => block('stone', i + 200))]
+  const live = new LiveMesh(root, parts, all, undefined, new Set())
+  const faces = (p) => meshAt(root, p).userData.parts.filter((part) => part === p).length
+  const full = faces(a)
+  b.hidden = false
+  live.update([b], all)
+  assert.ok(faces(a) < full)
+  assert.equal(faces(a), faces(b))
+  a.hidden = true
+  live.update([a], all)
+  assert.equal(faces(b), full)
+  a.hidden = false
+  b.hidden = true
+  live.update([a, b], all)
+  assert.equal(faces(a), full)
+  clear(root)
+})
+
 test('single-sided leaves do not compete with the solid at the shared boundary', () => {
   const leaf = block('spruce_leaves', 0, 0, 1),
     lamp = block('redstone_lamp', 0)

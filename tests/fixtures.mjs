@@ -1,5 +1,31 @@
 import { gzipSync } from 'node:zlib'
 
+// Two adjacent slime blocks make a small door. Optionally move an item
+// outside the opening to check that the scanner catches inventory drift.
+export function doorBench(stock = false) {
+  const parts = []
+  function put(x, y, z, id, state = {}, nbt) {
+    parts.push({ id: 'minecraft:' + id, kind: 'block', pos: [x, y, z], state, nbt })
+  }
+  put(0, 0, 0, 'stone')
+  put(0, 1, 0, 'lever', { face: 'floor', facing: 'east', powered: 'false' })
+  put(1, 1, 0, 'sticky_piston', { facing: 'east', extended: 'false' })
+  for (const z of [0, 1]) put(2, 1, z, 'slime_block')
+
+  if (stock) {
+    put(
+      0,
+      1,
+      1,
+      'dropper',
+      { facing: 'south', triggered: 'false' },
+      { Items: [{ id: 'minecraft:diamond', Slot: 0, count: 5 }] },
+    )
+    put(0, 1, 2, 'barrel', { facing: 'up', open: 'false' }, { Items: [] })
+  }
+  return fixture({ name: '小门', parts, max: [5, 3, 2] }).buffer
+}
+
 // Three dry surfaces, one eight-cell water stream, two rail profiles and
 // a stationary barrel -> cart -> hopper transfer at the top.
 export function routes() {
@@ -270,8 +296,71 @@ export function simulationEdge() {
   return fixture({ name: 'edge', max, parts })
 }
 
+export function playlistDemo() {
+  const parts = []
+  function add(id, pos, state = {}, nbt) {
+    parts.push({ kind: 'block', id: 'minecraft:' + id, pos, state, nbt })
+  }
+  add('jukebox', [0, 1, 0], { has_record: 'false', playlist_mode: 'true' }, {})
+  add(
+    'chest',
+    [0, 2, 0],
+    { type: 'single', facing: 'south', waterlogged: 'false' },
+    {
+      Items: [
+        { Slot: 0, id: 'minecraft:music_disc_11', count: 1 },
+        { Slot: 3, id: 'minecraft:music_disc_flurry', count: 1 },
+      ],
+    },
+  )
+  add(
+    'comparator',
+    [1, 1, 0],
+    { facing: 'west', mode: 'compare', powered: 'false' },
+    { OutputSignal: 0 },
+  )
+  add('stone', [0, 0, 0])
+  add('stone', [1, 0, 0])
+  return fixture({ name: 'Playlist-26.4', parts, max: [1, 2, 0] })
+}
+
+export function blastDemo() {
+  const parts = []
+  const put = (id, x, y, z, state = {}) =>
+    parts.push({ id: 'minecraft:' + id, kind: 'block', pos: [x, y, z], state })
+  for (let x = 0; x < 17; x++)
+    for (let z = 0; z < 13; z++) {
+      put('stone', x, 0, z)
+      for (let y = 1; y <= 3; y++) put(x === 11 ? 'obsidian' : 'dirt', x, y, z)
+      if (x === 11) for (let y = 4; y <= 6; y++) put('obsidian', x, y, z)
+    }
+  put('tnt', 6, 4, 6, { unstable: 'false' })
+  put('lever', 5, 4, 6, { face: 'floor', facing: 'east', powered: 'false' })
+  put('tnt', 8, 4, 6, { unstable: 'false' })
+  for (let x = 12; x <= 14; x++) for (let z = 4; z <= 8; z++) put('glass', x, 4, z)
+  return { name: 'TNT 连锁实验', parts, max: [16, 6, 12] }
+}
+
+export function sluice() {
+  const parts = []
+  const put = (id, x, y, z, state = {}) =>
+    parts.push({ kind: 'block', id: 'minecraft:' + id, pos: [x, y, z], state })
+  for (let x = 0; x < 12; x++) {
+    for (let z = 1; z <= 3; z++) put('smooth_stone', x, 0, z)
+    put('glass', x, 1, 3)
+    if (x !== 4) put('glass', x, 1, 1)
+  }
+  put('glass', 0, 1, 2)
+  put('glass', 11, 1, 2)
+  put('water', 1, 1, 2, { level: '0' })
+  put('stone', 4, 0, 0)
+  put('lever', 4, 1, 0, { facing: 'south', face: 'floor', powered: 'false' })
+  put('piston', 4, 1, 1, { facing: 'south', extended: 'false' })
+  return { name: '活塞水闸', parts, max: [11, 1, 3] }
+}
+
 // Small single-region NBT writer for exercising the normal file import path.
-export function fixture({ parts, name, max }) {
+export function fixture({ parts, name, max, version = 5136 }) {
   const [X, Y, Z] = max.map((n) => n + 1)
   const blocks = parts.filter((p) => p.kind === 'block'),
     entities = parts.filter((p) => p.kind === 'entity')
@@ -348,7 +437,11 @@ export function fixture({ parts, name, max }) {
     for (const item of items) fields(item)
   }
   tag(10, '')
-  for (const [k, v] of Object.entries({ Version: 7, SubVersion: 1, MinecraftDataVersion: 5136 })) {
+  for (const [k, v] of Object.entries({
+    Version: 7,
+    SubVersion: 1,
+    MinecraftDataVersion: version,
+  })) {
     tag(3, k)
     int(v)
   }

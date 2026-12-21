@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -144,7 +145,7 @@ try {
   await checkWidth()
   await shot('wave-mobile', true)
   await page.setViewportSize({ width: 1366, height: 840 })
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   assert.equal(await page.getByLabel('B 断点').inputValue(), 'rise')
   assert.equal((await exportData()).length, 2)
@@ -180,7 +181,7 @@ try {
   assert.equal(await page.locator('.updateRow[data-stop=true]').count(), 1)
   await click('运行')
   await hit(2)
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   await choose('B 断点', 'off')
   await click('运行')

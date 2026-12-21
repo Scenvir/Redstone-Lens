@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { pathToFileURL } from 'node:url'
@@ -109,7 +110,7 @@ try {
   await tick(2)
   assert.match(await pos.innerText(), /22.5 · 1.063 · 6.15/)
   await click('模拟')
-  await click('重置')
+  await resetSession(p)
   await tick(0)
   await getRail('south_east')
   await panel()

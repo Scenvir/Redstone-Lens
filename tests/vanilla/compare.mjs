@@ -1,15 +1,6 @@
-// Only these four detector readings are known approximations. Other cells,
-// queues, earlier ticks and changed values in the same scenes must still pass.
-const daylight = new Map([
-  ['sky_true,3', [2, 1]],
-  ['sky_true,5', [3, 1]],
-  ['sky_false,3', [13, 14]],
-  ['sky_false,5', [12, 14]],
-])
 export function check(c, reference, got) {
   const watch = c.cells.filter((b) => b.watch)
   let cursor = 0,
-    known = 0,
     first
   const mismatch = (t, kind, block, expected, actual) => {
     if (!first || t < first.tick)
@@ -22,17 +13,7 @@ export function check(c, reference, got) {
       const actual = got.s[t].split(',')
       s.split(',').forEach((v, i) => {
         if (actual[i] === v) return
-        const allowed = daylight.get(c.name)
-        if (
-          allowed &&
-          t >= 20 &&
-          i === 0 &&
-          watch[i].id === 'daylight_detector' &&
-          +v === allowed[0] &&
-          +actual[i] === allowed[1]
-        )
-          known++
-        else mismatch(t, 'state', watch[i], v, actual[i])
+        mismatch(t, 'state', watch[i], v, actual[i])
       })
     }
     if (got.q[t] !== q) {
@@ -64,5 +45,5 @@ export function check(c, reference, got) {
       break
     }
   }
-  return { first, known }
+  return { first }
 }

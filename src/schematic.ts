@@ -103,6 +103,7 @@ function storage(n: any, legacy: boolean) {
   for (const key of ['Items', 'items'])
     if (Array.isArray(n[key]) && n[key].length) n[key] = n[key].map(stack)
   if (n.Item) n.Item = stack(n.Item)
+  if (n.RecordItem) n.RecordItem = stack(n.RecordItem)
   return n
 }
 function tileId(id: string) {

@@ -251,7 +251,7 @@ try {
     assert.equal(counts.lost, 0)
     assert.equal(canvases, 1)
     assert.equal(counts.Worker.active, 0)
-    assert.equal(counts.Worker.created, scenes.length * 2 * round)
+    assert.equal(counts.Worker.created, scenes.length * round)
     assert.ok(counts.Buffer.created > 0 && counts.Texture.created > 0)
   }
   const first = data.rounds[0],

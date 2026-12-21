@@ -1,0 +1,2870 @@
+{
+  "version": 5136,
+  "groups": [
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "basedrum",
+      "above": false,
+      "ids": [
+        "stone",
+        "granite",
+        "polished_granite",
+        "diorite",
+        "polished_diorite",
+        "andesite",
+        "polished_andesite",
+        "cobblestone",
+        "bedrock",
+        "gold_ore",
+        "deepslate_gold_ore",
+        "iron_ore",
+        "deepslate_iron_ore",
+        "coal_ore",
+        "deepslate_coal_ore",
+        "nether_gold_ore",
+        "lapis_ore",
+        "deepslate_lapis_ore",
+        "dispenser",
+        "sandstone",
+        "chiseled_sandstone",
+        "cut_sandstone",
+        "bricks",
+        "mossy_cobblestone",
+        "obsidian",
+        "spawner",
+        "creaking_heart",
+        "diamond_ore",
+        "deepslate_diamond_ore",
+        "furnace",
+        "redstone_ore",
+        "deepslate_redstone_ore",
+        "netherrack",
+        "basalt",
+        "polished_basalt",
+        "stone_bricks",
+        "mossy_stone_bricks",
+        "cracked_stone_bricks",
+        "chiseled_stone_bricks",
+        "mud_bricks",
+        "resin_block",
+        "resin_bricks",
+        "chiseled_resin_bricks",
+        "nether_bricks",
+        "end_stone",
+        "emerald_ore",
+        "deepslate_emerald_ore",
+        "nether_quartz_ore",
+        "quartz_block",
+        "chiseled_quartz_block",
+        "quartz_pillar",
+        "dropper",
+        "white_terracotta",
+        "orange_terracotta",
+        "magenta_terracotta",
+        "light_blue_terracotta",
+        "yellow_terracotta",
+        "lime_terracotta",
+        "pink_terracotta",
+        "gray_terracotta",
+        "light_gray_terracotta",
+        "cyan_terracotta",
+        "purple_terracotta",
+        "blue_terracotta",
+        "brown_terracotta",
+        "green_terracotta",
+        "red_terracotta",
+        "black_terracotta",
+        "prismarine",
+        "prismarine_bricks",
+        "dark_prismarine",
+        "terracotta",
+        "coal_block",
+        "red_sandstone",
+        "chiseled_red_sandstone",
+        "cut_red_sandstone",
+        "smooth_stone",
+        "smooth_sandstone",
+        "smooth_quartz",
+        "smooth_red_sandstone",
+        "purpur_block",
+        "purpur_pillar",
+        "end_stone_bricks",
+        "magma_block",
+        "red_nether_bricks",
+        "observer",
+        "white_glazed_terracotta",
+        "orange_glazed_terracotta",
+        "magenta_glazed_terracotta",
+        "light_blue_glazed_terracotta",
+        "yellow_glazed_terracotta",
+        "lime_glazed_terracotta",
+        "pink_glazed_terracotta",
+        "gray_glazed_terracotta",
+        "light_gray_glazed_terracotta",
+        "cyan_glazed_terracotta",
+        "purple_glazed_terracotta",
+        "blue_glazed_terracotta",
+        "brown_glazed_terracotta",
+        "green_glazed_terracotta",
+        "red_glazed_terracotta",
+        "black_glazed_terracotta",
+        "white_concrete",
+        "orange_concrete",
+        "magenta_concrete",
+        "light_blue_concrete",
+        "yellow_concrete",
+        "lime_concrete",
+        "pink_concrete",
+        "gray_concrete",
+        "light_gray_concrete",
+        "cyan_concrete",
+        "purple_concrete",
+        "blue_concrete",
+        "brown_concrete",
+        "green_concrete",
+        "red_concrete",
+        "black_concrete",
+        "dead_tube_coral_block",
+        "dead_brain_coral_block",
+        "dead_bubble_coral_block",
+        "dead_fire_coral_block",
+        "dead_horn_coral_block",
+        "tube_coral_block",
+        "brain_coral_block",
+        "bubble_coral_block",
+        "fire_coral_block",
+        "horn_coral_block",
+        "smoker",
+        "blast_furnace",
+        "warped_nylium",
+        "crimson_nylium",
+        "crying_obsidian",
+        "respawn_anchor",
+        "blackstone",
+        "polished_blackstone",
+        "polished_blackstone_bricks",
+        "cracked_polished_blackstone_bricks",
+        "chiseled_polished_blackstone",
+        "gilded_blackstone",
+        "chiseled_nether_bricks",
+        "cracked_nether_bricks",
+        "quartz_bricks",
+        "tuff",
+        "polished_tuff",
+        "chiseled_tuff",
+        "tuff_bricks",
+        "chiseled_tuff_bricks",
+        "sulfur",
+        "potent_sulfur",
+        "polished_sulfur",
+        "sulfur_bricks",
+        "chiseled_sulfur",
+        "cinnabar",
+        "polished_cinnabar",
+        "cinnabar_bricks",
+        "chiseled_cinnabar",
+        "calcite",
+        "calcite_pillar",
+        "polished_calcite",
+        "polished_calcite_bricks",
+        "copper_ore",
+        "deepslate_copper_ore",
+        "dripstone_block",
+        "deepslate",
+        "cobbled_deepslate",
+        "polished_deepslate",
+        "deepslate_tiles",
+        "deepslate_bricks",
+        "chiseled_deepslate",
+        "cracked_deepslate_bricks",
+        "cracked_deepslate_tiles",
+        "smooth_basalt",
+        "raw_iron_block",
+        "raw_copper_block",
+        "raw_gold_block",
+        "reinforced_deepslate",
+        "trial_spawner",
+        "vault"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "grass_block",
+        "dirt",
+        "coarse_dirt",
+        "podzol",
+        "muddy_mangrove_roots",
+        "sponge",
+        "wet_sponge",
+        "lapis_block",
+        "tnt",
+        "diamond_block",
+        "ice",
+        "snow_block",
+        "snow_bricks",
+        "soul_soil",
+        "packed_mud",
+        "infested_stone",
+        "infested_cobblestone",
+        "infested_stone_bricks",
+        "infested_mossy_stone_bricks",
+        "infested_cracked_stone_bricks",
+        "infested_chiseled_stone_bricks",
+        "mycelium",
+        "redstone_lamp",
+        "command_block",
+        "redstone_block",
+        "slime_block",
+        "repeating_command_block",
+        "chain_command_block",
+        "frosted_ice",
+        "nether_wart_block",
+        "dried_kelp_block",
+        "blue_ice",
+        "warped_wart_block",
+        "shroomlight",
+        "structure_block",
+        "jigsaw",
+        "test_block",
+        "test_instance_block",
+        "target",
+        "honey_block",
+        "honeycomb_block",
+        "netherite_block",
+        "ancient_debris",
+        "lodestone",
+        "amethyst_block",
+        "budding_amethyst",
+        "sculk",
+        "sculk_catalyst",
+        "chiseled_soulshale",
+        "copper_grate",
+        "exposed_copper_grate",
+        "weathered_copper_grate",
+        "oxidized_copper_grate",
+        "waxed_copper_grate",
+        "waxed_exposed_copper_grate",
+        "waxed_weathered_copper_grate",
+        "waxed_oxidized_copper_grate",
+        "copper_bulb",
+        "exposed_copper_bulb",
+        "weathered_copper_bulb",
+        "oxidized_copper_bulb",
+        "waxed_copper_bulb",
+        "waxed_exposed_copper_bulb",
+        "waxed_weathered_copper_bulb",
+        "waxed_oxidized_copper_bulb",
+        "moss_block",
+        "rooted_dirt",
+        "mud",
+        "infested_deepslate",
+        "ochre_froglight",
+        "verdant_froglight",
+        "pearlescent_froglight",
+        "crafter",
+        "pale_moss_block"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "oak_planks",
+        "spruce_planks",
+        "birch_planks",
+        "jungle_planks",
+        "acacia_planks",
+        "cherry_planks",
+        "dark_oak_planks",
+        "pale_oak_wood",
+        "pale_oak_planks",
+        "mangrove_planks",
+        "poplar_planks",
+        "bamboo_planks",
+        "bamboo_mosaic",
+        "oak_log",
+        "spruce_log",
+        "birch_log",
+        "jungle_log",
+        "acacia_log",
+        "cherry_log",
+        "dark_oak_log",
+        "pale_oak_log",
+        "mangrove_log",
+        "poplar_log",
+        "mangrove_roots",
+        "bamboo_block",
+        "stripped_spruce_log",
+        "stripped_birch_log",
+        "stripped_jungle_log",
+        "stripped_acacia_log",
+        "stripped_cherry_log",
+        "stripped_dark_oak_log",
+        "stripped_pale_oak_log",
+        "stripped_oak_log",
+        "stripped_mangrove_log",
+        "stripped_poplar_log",
+        "stripped_bamboo_block",
+        "oak_wood",
+        "spruce_wood",
+        "birch_wood",
+        "jungle_wood",
+        "acacia_wood",
+        "cherry_wood",
+        "dark_oak_wood",
+        "mangrove_wood",
+        "poplar_wood",
+        "stripped_oak_wood",
+        "stripped_spruce_wood",
+        "stripped_birch_wood",
+        "stripped_jungle_wood",
+        "stripped_acacia_wood",
+        "stripped_cherry_wood",
+        "stripped_dark_oak_wood",
+        "stripped_pale_oak_wood",
+        "stripped_mangrove_wood",
+        "stripped_poplar_wood",
+        "note_block",
+        "bookshelf",
+        "chiseled_bookshelf",
+        "crafting_table",
+        "jukebox",
+        "brown_mushroom_block",
+        "red_mushroom_block",
+        "mushroom_stem",
+        "loom",
+        "barrel",
+        "cartography_table",
+        "fletching_table",
+        "smithing_table",
+        "warped_stem",
+        "stripped_warped_stem",
+        "warped_hyphae",
+        "stripped_warped_hyphae",
+        "crimson_stem",
+        "stripped_crimson_stem",
+        "crimson_hyphae",
+        "stripped_crimson_hyphae",
+        "crimson_planks",
+        "warped_planks",
+        "bee_nest",
+        "beehive"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "snare",
+      "above": false,
+      "ids": [
+        "sand",
+        "suspicious_sand",
+        "red_sand",
+        "gravel",
+        "suspicious_gravel",
+        "white_concrete_powder",
+        "orange_concrete_powder",
+        "magenta_concrete_powder",
+        "light_blue_concrete_powder",
+        "yellow_concrete_powder",
+        "lime_concrete_powder",
+        "pink_concrete_powder",
+        "gray_concrete_powder",
+        "light_gray_concrete_powder",
+        "cyan_concrete_powder",
+        "purple_concrete_powder",
+        "blue_concrete_powder",
+        "brown_concrete_powder",
+        "green_concrete_powder",
+        "red_concrete_powder",
+        "black_concrete_powder"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "hat",
+      "above": false,
+      "ids": [
+        "glass",
+        "white_stained_glass",
+        "orange_stained_glass",
+        "magenta_stained_glass",
+        "light_blue_stained_glass",
+        "yellow_stained_glass",
+        "lime_stained_glass",
+        "pink_stained_glass",
+        "gray_stained_glass",
+        "light_gray_stained_glass",
+        "cyan_stained_glass",
+        "purple_stained_glass",
+        "blue_stained_glass",
+        "brown_stained_glass",
+        "green_stained_glass",
+        "red_stained_glass",
+        "black_stained_glass",
+        "beacon",
+        "sea_lantern",
+        "tinted_glass"
+      ]
+    },
+    {
+      "keys": [
+        "extended",
+        "facing"
+      ],
+      "masks": {
+        "true,north": 132,
+        "true,east": 66,
+        "true,south": 264,
+        "true,west": 33,
+        "true,up": 0,
+        "true,down": 16,
+        "false,north": 511,
+        "false,east": 511,
+        "false,south": 511,
+        "false,west": 511,
+        "false,up": 511,
+        "false,down": 511
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "sticky_piston",
+        "piston"
+      ]
+    },
+    {
+      "keys": [
+        "facing"
+      ],
+      "masks": {
+        "north": 264,
+        "east": 33,
+        "south": 132,
+        "west": 66,
+        "up": 16,
+        "down": 0
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "piston_head"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "guitar",
+      "above": false,
+      "ids": [
+        "white_wool",
+        "orange_wool",
+        "magenta_wool",
+        "light_blue_wool",
+        "yellow_wool",
+        "lime_wool",
+        "pink_wool",
+        "gray_wool",
+        "light_gray_wool",
+        "cyan_wool",
+        "purple_wool",
+        "blue_wool",
+        "brown_wool",
+        "green_wool",
+        "red_wool",
+        "black_wool"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "guitar",
+      "above": false,
+      "ids": [
+        "white_wool_stairs",
+        "orange_wool_stairs",
+        "magenta_wool_stairs",
+        "light_blue_wool_stairs",
+        "yellow_wool_stairs",
+        "lime_wool_stairs",
+        "pink_wool_stairs",
+        "gray_wool_stairs",
+        "light_gray_wool_stairs",
+        "cyan_wool_stairs",
+        "purple_wool_stairs",
+        "blue_wool_stairs",
+        "brown_wool_stairs",
+        "green_wool_stairs",
+        "red_wool_stairs",
+        "black_wool_stairs"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "guitar",
+      "above": false,
+      "ids": [
+        "white_wool_slab",
+        "orange_wool_slab",
+        "magenta_wool_slab",
+        "light_blue_wool_slab",
+        "yellow_wool_slab",
+        "lime_wool_slab",
+        "pink_wool_slab",
+        "gray_wool_slab",
+        "light_gray_wool_slab",
+        "cyan_wool_slab",
+        "purple_wool_slab",
+        "blue_wool_slab",
+        "brown_wool_slab",
+        "green_wool_slab",
+        "red_wool_slab",
+        "black_wool_slab"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "bell",
+      "above": false,
+      "ids": [
+        "gold_block"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "iron_xylophone",
+      "above": false,
+      "ids": [
+        "iron_block"
+      ]
+    },
+    {
+      "keys": [
+        "facing"
+      ],
+      "masks": {
+        "north": 132,
+        "south": 264,
+        "west": 33,
+        "east": 66
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "acacia_shelf",
+        "bamboo_shelf",
+        "birch_shelf",
+        "cherry_shelf",
+        "crimson_shelf",
+        "dark_oak_shelf",
+        "jungle_shelf",
+        "mangrove_shelf",
+        "oak_shelf",
+        "pale_oak_shelf",
+        "poplar_shelf",
+        "spruce_shelf",
+        "warped_shelf"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "oak_stairs",
+        "spruce_stairs",
+        "birch_stairs",
+        "jungle_stairs",
+        "acacia_stairs",
+        "cherry_stairs",
+        "dark_oak_stairs",
+        "pale_oak_stairs",
+        "mangrove_stairs",
+        "poplar_stairs",
+        "bamboo_stairs",
+        "bamboo_mosaic_stairs",
+        "crimson_stairs",
+        "warped_stairs"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "chest",
+        "oak_sign",
+        "spruce_sign",
+        "birch_sign",
+        "acacia_sign",
+        "cherry_sign",
+        "jungle_sign",
+        "dark_oak_sign",
+        "pale_oak_sign",
+        "mangrove_sign",
+        "poplar_sign",
+        "bamboo_sign",
+        "oak_wall_sign",
+        "spruce_wall_sign",
+        "birch_wall_sign",
+        "acacia_wall_sign",
+        "cherry_wall_sign",
+        "jungle_wall_sign",
+        "dark_oak_wall_sign",
+        "pale_oak_wall_sign",
+        "mangrove_wall_sign",
+        "poplar_wall_sign",
+        "bamboo_wall_sign",
+        "oak_hanging_sign",
+        "spruce_hanging_sign",
+        "birch_hanging_sign",
+        "acacia_hanging_sign",
+        "cherry_hanging_sign",
+        "jungle_hanging_sign",
+        "dark_oak_hanging_sign",
+        "pale_oak_hanging_sign",
+        "crimson_hanging_sign",
+        "warped_hanging_sign",
+        "mangrove_hanging_sign",
+        "poplar_hanging_sign",
+        "bamboo_hanging_sign",
+        "oak_wall_hanging_sign",
+        "spruce_wall_hanging_sign",
+        "birch_wall_hanging_sign",
+        "acacia_wall_hanging_sign",
+        "cherry_wall_hanging_sign",
+        "jungle_wall_hanging_sign",
+        "dark_oak_wall_hanging_sign",
+        "pale_oak_wall_hanging_sign",
+        "mangrove_wall_hanging_sign",
+        "poplar_wall_hanging_sign",
+        "crimson_wall_hanging_sign",
+        "warped_wall_hanging_sign",
+        "bamboo_wall_hanging_sign",
+        "oak_pressure_plate",
+        "spruce_pressure_plate",
+        "birch_pressure_plate",
+        "jungle_pressure_plate",
+        "acacia_pressure_plate",
+        "cherry_pressure_plate",
+        "dark_oak_pressure_plate",
+        "pale_oak_pressure_plate",
+        "mangrove_pressure_plate",
+        "poplar_pressure_plate",
+        "bamboo_pressure_plate",
+        "oak_fence",
+        "oak_fence_gate",
+        "trapped_chest",
+        "daylight_detector",
+        "white_banner",
+        "orange_banner",
+        "magenta_banner",
+        "light_blue_banner",
+        "yellow_banner",
+        "lime_banner",
+        "pink_banner",
+        "gray_banner",
+        "light_gray_banner",
+        "cyan_banner",
+        "purple_banner",
+        "blue_banner",
+        "brown_banner",
+        "green_banner",
+        "red_banner",
+        "black_banner",
+        "white_wall_banner",
+        "orange_wall_banner",
+        "magenta_wall_banner",
+        "light_blue_wall_banner",
+        "yellow_wall_banner",
+        "lime_wall_banner",
+        "pink_wall_banner",
+        "gray_wall_banner",
+        "light_gray_wall_banner",
+        "cyan_wall_banner",
+        "purple_wall_banner",
+        "blue_wall_banner",
+        "brown_wall_banner",
+        "green_wall_banner",
+        "red_wall_banner",
+        "black_wall_banner",
+        "spruce_fence_gate",
+        "birch_fence_gate",
+        "jungle_fence_gate",
+        "acacia_fence_gate",
+        "cherry_fence_gate",
+        "dark_oak_fence_gate",
+        "pale_oak_fence_gate",
+        "mangrove_fence_gate",
+        "poplar_fence_gate",
+        "bamboo_fence_gate",
+        "spruce_fence",
+        "birch_fence",
+        "jungle_fence",
+        "acacia_fence",
+        "cherry_fence",
+        "dark_oak_fence",
+        "pale_oak_fence",
+        "mangrove_fence",
+        "poplar_fence",
+        "bamboo_fence",
+        "lectern",
+        "campfire",
+        "soul_campfire",
+        "crimson_pressure_plate",
+        "warped_pressure_plate",
+        "crimson_fence",
+        "warped_fence",
+        "crimson_fence_gate",
+        "warped_fence_gate",
+        "crimson_sign",
+        "warped_sign",
+        "crimson_wall_sign",
+        "warped_wall_sign"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "hinge",
+        "open"
+      ],
+      "masks": {
+        "north,left,true": 66,
+        "north,left,false": 132,
+        "north,right,true": 33,
+        "north,right,false": 132,
+        "south,left,true": 33,
+        "south,left,false": 264,
+        "south,right,true": 66,
+        "south,right,false": 264,
+        "west,left,true": 132,
+        "west,left,false": 33,
+        "west,right,true": 264,
+        "west,right,false": 33,
+        "east,left,true": 264,
+        "east,left,false": 66,
+        "east,right,true": 132,
+        "east,right,false": 66
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "oak_door",
+        "spruce_door",
+        "birch_door",
+        "jungle_door",
+        "acacia_door",
+        "cherry_door",
+        "dark_oak_door",
+        "pale_oak_door",
+        "mangrove_door",
+        "poplar_door",
+        "bamboo_door",
+        "crimson_door",
+        "warped_door"
+      ]
+    },
+    {
+      "keys": [
+        "facing"
+      ],
+      "masks": {
+        "north": 132,
+        "south": 264,
+        "west": 33,
+        "east": 66
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "ladder"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "basedrum",
+      "above": false,
+      "ids": [
+        "cobblestone_stairs",
+        "brick_stairs",
+        "stone_brick_stairs",
+        "mud_brick_stairs",
+        "resin_brick_stairs",
+        "nether_brick_stairs",
+        "sandstone_stairs",
+        "quartz_stairs",
+        "prismarine_stairs",
+        "prismarine_brick_stairs",
+        "dark_prismarine_stairs",
+        "red_sandstone_stairs",
+        "purpur_stairs",
+        "white_concrete_stairs",
+        "orange_concrete_stairs",
+        "magenta_concrete_stairs",
+        "light_blue_concrete_stairs",
+        "yellow_concrete_stairs",
+        "lime_concrete_stairs",
+        "pink_concrete_stairs",
+        "gray_concrete_stairs",
+        "light_gray_concrete_stairs",
+        "cyan_concrete_stairs",
+        "purple_concrete_stairs",
+        "blue_concrete_stairs",
+        "brown_concrete_stairs",
+        "green_concrete_stairs",
+        "red_concrete_stairs",
+        "black_concrete_stairs",
+        "polished_granite_stairs",
+        "smooth_red_sandstone_stairs",
+        "mossy_stone_brick_stairs",
+        "polished_diorite_stairs",
+        "mossy_cobblestone_stairs",
+        "end_stone_brick_stairs",
+        "stone_stairs",
+        "smooth_sandstone_stairs",
+        "smooth_quartz_stairs",
+        "granite_stairs",
+        "andesite_stairs",
+        "red_nether_brick_stairs",
+        "polished_andesite_stairs",
+        "diorite_stairs",
+        "blackstone_stairs",
+        "polished_blackstone_brick_stairs",
+        "polished_blackstone_stairs",
+        "tuff_stairs",
+        "polished_tuff_stairs",
+        "tuff_brick_stairs",
+        "sulfur_stairs",
+        "polished_sulfur_stairs",
+        "sulfur_brick_stairs",
+        "cinnabar_stairs",
+        "polished_cinnabar_stairs",
+        "cinnabar_brick_stairs",
+        "calcite_stairs",
+        "polished_calcite_stairs",
+        "polished_calcite_brick_stairs",
+        "cobbled_deepslate_stairs",
+        "polished_deepslate_stairs",
+        "deepslate_tile_stairs",
+        "deepslate_brick_stairs"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "basedrum",
+      "above": false,
+      "ids": [
+        "stone_pressure_plate",
+        "nether_brick_fence",
+        "enchanting_table",
+        "end_portal_frame",
+        "ender_chest",
+        "dead_tube_coral",
+        "dead_brain_coral",
+        "dead_bubble_coral",
+        "dead_fire_coral",
+        "dead_horn_coral",
+        "dead_tube_coral_fan",
+        "dead_brain_coral_fan",
+        "dead_bubble_coral_fan",
+        "dead_fire_coral_fan",
+        "dead_horn_coral_fan",
+        "dead_tube_coral_wall_fan",
+        "dead_brain_coral_wall_fan",
+        "dead_bubble_coral_wall_fan",
+        "dead_fire_coral_wall_fan",
+        "dead_horn_coral_wall_fan",
+        "stonecutter",
+        "polished_blackstone_pressure_plate",
+        "pointed_dripstone",
+        "sulfur_spike"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "hinge",
+        "open"
+      ],
+      "masks": {
+        "north,left,true": 66,
+        "north,left,false": 132,
+        "north,right,true": 33,
+        "north,right,false": 132,
+        "south,left,true": 33,
+        "south,left,false": 264,
+        "south,right,true": 66,
+        "south,right,false": 264,
+        "west,left,true": 132,
+        "west,left,false": 33,
+        "west,right,true": 264,
+        "west,right,false": 33,
+        "east,left,true": 264,
+        "east,left,false": 66,
+        "east,right,true": 132,
+        "east,right,false": 66
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "iron_door",
+        "copper_door",
+        "exposed_copper_door",
+        "weathered_copper_door",
+        "oxidized_copper_door",
+        "waxed_copper_door",
+        "waxed_exposed_copper_door",
+        "waxed_weathered_copper_door",
+        "waxed_oxidized_copper_door"
+      ]
+    },
+    {
+      "keys": [
+        "layers"
+      ],
+      "masks": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0,
+        "6": 0,
+        "7": 0,
+        "8": 511
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "snow"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "snow_brick_slab"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "snow_brick_stairs"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 15
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "snow_brick_wall",
+        "iron_bars",
+        "copper_bars",
+        "exposed_copper_bars",
+        "weathered_copper_bars",
+        "oxidized_copper_bars",
+        "waxed_copper_bars",
+        "waxed_exposed_copper_bars",
+        "waxed_weathered_copper_bars",
+        "waxed_oxidized_copper_bars"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "flute",
+      "above": false,
+      "ids": [
+        "clay"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "cow_bell",
+      "above": false,
+      "ids": [
+        "soul_sand"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "pling",
+      "above": false,
+      "ids": [
+        "glowstone"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 496
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "carved_pumpkin",
+        "jack_o_lantern",
+        "melon",
+        "barrier",
+        "shulker_box",
+        "white_shulker_box",
+        "orange_shulker_box",
+        "magenta_shulker_box",
+        "light_blue_shulker_box",
+        "yellow_shulker_box",
+        "lime_shulker_box",
+        "pink_shulker_box",
+        "gray_shulker_box",
+        "light_gray_shulker_box",
+        "cyan_shulker_box",
+        "purple_shulker_box",
+        "blue_shulker_box",
+        "brown_shulker_box",
+        "green_shulker_box",
+        "red_shulker_box",
+        "black_shulker_box"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "open"
+      ],
+      "masks": {
+        "north,top,true": 132,
+        "north,top,false": 16,
+        "north,bottom,true": 132,
+        "north,bottom,false": 0,
+        "south,top,true": 264,
+        "south,top,false": 16,
+        "south,bottom,true": 264,
+        "south,bottom,false": 0,
+        "west,top,true": 33,
+        "west,top,false": 16,
+        "west,bottom,true": 33,
+        "west,bottom,false": 0,
+        "east,top,true": 66,
+        "east,top,false": 16,
+        "east,bottom,true": 66,
+        "east,bottom,false": 0
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "oak_trapdoor",
+        "spruce_trapdoor",
+        "birch_trapdoor",
+        "jungle_trapdoor",
+        "acacia_trapdoor",
+        "cherry_trapdoor",
+        "dark_oak_trapdoor",
+        "pale_oak_trapdoor",
+        "mangrove_trapdoor",
+        "poplar_trapdoor",
+        "bamboo_trapdoor",
+        "crimson_trapdoor",
+        "warped_trapdoor"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 15
+      },
+      "instrument": "hat",
+      "above": false,
+      "ids": [
+        "glass_pane",
+        "white_stained_glass_pane",
+        "orange_stained_glass_pane",
+        "magenta_stained_glass_pane",
+        "light_blue_stained_glass_pane",
+        "yellow_stained_glass_pane",
+        "lime_stained_glass_pane",
+        "pink_stained_glass_pane",
+        "gray_stained_glass_pane",
+        "light_gray_stained_glass_pane",
+        "cyan_stained_glass_pane",
+        "purple_stained_glass_pane",
+        "blue_stained_glass_pane",
+        "brown_stained_glass_pane",
+        "green_stained_glass_pane",
+        "red_stained_glass_pane",
+        "black_stained_glass_pane"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 496
+      },
+      "instrument": "didgeridoo",
+      "above": false,
+      "ids": [
+        "pumpkin"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "basedrum",
+      "above": false,
+      "ids": [
+        "resin_brick_slab",
+        "prismarine_slab",
+        "prismarine_brick_slab",
+        "dark_prismarine_slab",
+        "stone_slab",
+        "sandstone_slab",
+        "cut_sandstone_slab",
+        "petrified_oak_slab",
+        "cobblestone_slab",
+        "brick_slab",
+        "stone_brick_slab",
+        "mud_brick_slab",
+        "nether_brick_slab",
+        "quartz_slab",
+        "red_sandstone_slab",
+        "cut_red_sandstone_slab",
+        "smooth_stone_slab",
+        "purpur_slab",
+        "white_concrete_slab",
+        "orange_concrete_slab",
+        "magenta_concrete_slab",
+        "light_blue_concrete_slab",
+        "yellow_concrete_slab",
+        "lime_concrete_slab",
+        "pink_concrete_slab",
+        "gray_concrete_slab",
+        "light_gray_concrete_slab",
+        "cyan_concrete_slab",
+        "purple_concrete_slab",
+        "blue_concrete_slab",
+        "brown_concrete_slab",
+        "green_concrete_slab",
+        "red_concrete_slab",
+        "black_concrete_slab",
+        "polished_granite_slab",
+        "smooth_red_sandstone_slab",
+        "mossy_stone_brick_slab",
+        "polished_diorite_slab",
+        "mossy_cobblestone_slab",
+        "end_stone_brick_slab",
+        "smooth_sandstone_slab",
+        "smooth_quartz_slab",
+        "granite_slab",
+        "andesite_slab",
+        "red_nether_brick_slab",
+        "polished_andesite_slab",
+        "diorite_slab",
+        "blackstone_slab",
+        "polished_blackstone_brick_slab",
+        "polished_blackstone_slab",
+        "tuff_slab",
+        "polished_tuff_slab",
+        "tuff_brick_slab",
+        "sulfur_slab",
+        "polished_sulfur_slab",
+        "sulfur_brick_slab",
+        "cinnabar_slab",
+        "polished_cinnabar_slab",
+        "cinnabar_brick_slab",
+        "calcite_slab",
+        "polished_calcite_slab",
+        "polished_calcite_brick_slab",
+        "cobbled_deepslate_slab",
+        "polished_deepslate_slab",
+        "deepslate_tile_slab",
+        "deepslate_brick_slab"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 15
+      },
+      "instrument": "basedrum",
+      "above": false,
+      "ids": [
+        "resin_brick_wall",
+        "cobblestone_wall",
+        "mossy_cobblestone_wall",
+        "brick_wall",
+        "prismarine_wall",
+        "red_sandstone_wall",
+        "mossy_stone_brick_wall",
+        "granite_wall",
+        "stone_brick_wall",
+        "mud_brick_wall",
+        "nether_brick_wall",
+        "andesite_wall",
+        "red_nether_brick_wall",
+        "sandstone_wall",
+        "end_stone_brick_wall",
+        "diorite_wall",
+        "blackstone_wall",
+        "polished_blackstone_brick_wall",
+        "polished_blackstone_wall",
+        "tuff_wall",
+        "polished_tuff_wall",
+        "tuff_brick_wall",
+        "sulfur_wall",
+        "polished_sulfur_wall",
+        "sulfur_brick_wall",
+        "cinnabar_wall",
+        "polished_cinnabar_wall",
+        "cinnabar_brick_wall",
+        "calcite_wall",
+        "polished_calcite_wall",
+        "polished_calcite_brick_wall",
+        "cobbled_deepslate_wall",
+        "polished_deepslate_wall",
+        "deepslate_tile_wall",
+        "deepslate_brick_wall"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "bit",
+      "above": false,
+      "ids": [
+        "emerald_block"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "skeleton",
+      "above": true,
+      "ids": [
+        "skeleton_skull"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "wither_skeleton",
+      "above": true,
+      "ids": [
+        "wither_skeleton_skull"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "zombie",
+      "above": true,
+      "ids": [
+        "zombie_head"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "custom_head",
+      "above": true,
+      "ids": [
+        "player_head"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "creeper",
+      "above": true,
+      "ids": [
+        "creeper_head"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "dragon",
+      "above": true,
+      "ids": [
+        "dragon_head"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "piglin",
+      "above": true,
+      "ids": [
+        "piglin_head"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "open"
+      ],
+      "masks": {
+        "north,top,true": 132,
+        "north,top,false": 16,
+        "north,bottom,true": 132,
+        "north,bottom,false": 0,
+        "south,top,true": 264,
+        "south,top,false": 16,
+        "south,bottom,true": 264,
+        "south,bottom,false": 0,
+        "west,top,true": 33,
+        "west,top,false": 16,
+        "west,bottom,true": 33,
+        "west,bottom,false": 0,
+        "east,top,true": 66,
+        "east,top,false": 16,
+        "east,bottom,true": 66,
+        "east,bottom,false": 0
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "iron_trapdoor",
+        "copper_trapdoor",
+        "exposed_copper_trapdoor",
+        "weathered_copper_trapdoor",
+        "oxidized_copper_trapdoor",
+        "waxed_copper_trapdoor",
+        "waxed_exposed_copper_trapdoor",
+        "waxed_weathered_copper_trapdoor",
+        "waxed_oxidized_copper_trapdoor"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "banjo",
+      "above": false,
+      "ids": [
+        "hay_block"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "chime",
+      "above": false,
+      "ids": [
+        "packed_ice",
+        "packed_ice_bricks",
+        "chiseled_packed_ice",
+        "brittle_ice"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "chime",
+      "above": false,
+      "ids": [
+        "packed_ice_brick_slab"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "chime",
+      "above": false,
+      "ids": [
+        "packed_ice_brick_stairs"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 15
+      },
+      "instrument": "chime",
+      "above": false,
+      "ids": [
+        "packed_ice_brick_wall"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "oak_slab",
+        "spruce_slab",
+        "birch_slab",
+        "jungle_slab",
+        "acacia_slab",
+        "cherry_slab",
+        "dark_oak_slab",
+        "pale_oak_slab",
+        "mangrove_slab",
+        "poplar_slab",
+        "bamboo_slab",
+        "bamboo_mosaic_slab",
+        "crimson_slab",
+        "warped_slab"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "xylophone",
+      "above": false,
+      "ids": [
+        "bone_block"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "hat",
+      "above": false,
+      "ids": [
+        "conduit"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 16
+      },
+      "instrument": "harp",
+      "above": false,
+      "ids": [
+        "scaffolding",
+        "azalea",
+        "flowering_azalea"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 495
+      },
+      "instrument": "bass",
+      "above": false,
+      "ids": [
+        "composter"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "chime",
+      "above": false,
+      "ids": [
+        "ice_crystal",
+        "icicle"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "trumpet",
+      "above": false,
+      "ids": [
+        "copper_block",
+        "waxed_copper_block",
+        "cut_copper",
+        "waxed_cut_copper",
+        "chiseled_copper",
+        "waxed_chiseled_copper"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "trumpet_exposed",
+      "above": false,
+      "ids": [
+        "exposed_copper",
+        "waxed_exposed_copper",
+        "exposed_cut_copper",
+        "waxed_exposed_cut_copper",
+        "exposed_chiseled_copper",
+        "waxed_exposed_chiseled_copper"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "trumpet_weathered",
+      "above": false,
+      "ids": [
+        "weathered_copper",
+        "waxed_weathered_copper",
+        "weathered_cut_copper",
+        "waxed_weathered_cut_copper",
+        "weathered_chiseled_copper",
+        "waxed_weathered_chiseled_copper"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 511
+      },
+      "instrument": "trumpet_oxidized",
+      "above": false,
+      "ids": [
+        "oxidized_copper",
+        "waxed_oxidized_copper",
+        "oxidized_cut_copper",
+        "waxed_oxidized_cut_copper",
+        "oxidized_chiseled_copper",
+        "waxed_oxidized_chiseled_copper"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "trumpet",
+      "above": false,
+      "ids": [
+        "cut_copper_stairs",
+        "waxed_cut_copper_stairs"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "trumpet_exposed",
+      "above": false,
+      "ids": [
+        "exposed_cut_copper_stairs",
+        "waxed_exposed_cut_copper_stairs"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "trumpet_weathered",
+      "above": false,
+      "ids": [
+        "weathered_cut_copper_stairs",
+        "waxed_weathered_cut_copper_stairs"
+      ]
+    },
+    {
+      "keys": [
+        "facing",
+        "half",
+        "shape"
+      ],
+      "masks": {
+        "north,top,straight": 280,
+        "north,top,inner_left": 346,
+        "north,top,inner_right": 313,
+        "north,top,outer_left": 16,
+        "north,top,outer_right": 16,
+        "north,bottom,straight": 264,
+        "north,bottom,inner_left": 330,
+        "north,bottom,inner_right": 297,
+        "north,bottom,outer_left": 0,
+        "north,bottom,outer_right": 0,
+        "south,top,straight": 148,
+        "south,top,inner_left": 181,
+        "south,top,inner_right": 214,
+        "south,top,outer_left": 16,
+        "south,top,outer_right": 16,
+        "south,bottom,straight": 132,
+        "south,bottom,inner_left": 165,
+        "south,bottom,inner_right": 198,
+        "south,bottom,outer_left": 0,
+        "south,bottom,outer_right": 0,
+        "west,top,straight": 82,
+        "west,top,inner_left": 214,
+        "west,top,inner_right": 346,
+        "west,top,outer_left": 16,
+        "west,top,outer_right": 16,
+        "west,bottom,straight": 66,
+        "west,bottom,inner_left": 198,
+        "west,bottom,inner_right": 330,
+        "west,bottom,outer_left": 0,
+        "west,bottom,outer_right": 0,
+        "east,top,straight": 49,
+        "east,top,inner_left": 313,
+        "east,top,inner_right": 181,
+        "east,top,outer_left": 16,
+        "east,top,outer_right": 16,
+        "east,bottom,straight": 33,
+        "east,bottom,inner_left": 297,
+        "east,bottom,inner_right": 165,
+        "east,bottom,outer_left": 0,
+        "east,bottom,outer_right": 0
+      },
+      "instrument": "trumpet_oxidized",
+      "above": false,
+      "ids": [
+        "oxidized_cut_copper_stairs",
+        "waxed_oxidized_cut_copper_stairs"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "trumpet",
+      "above": false,
+      "ids": [
+        "cut_copper_slab",
+        "waxed_cut_copper_slab"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "trumpet_exposed",
+      "above": false,
+      "ids": [
+        "exposed_cut_copper_slab",
+        "waxed_exposed_cut_copper_slab"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "trumpet_weathered",
+      "above": false,
+      "ids": [
+        "weathered_cut_copper_slab",
+        "waxed_weathered_cut_copper_slab"
+      ]
+    },
+    {
+      "keys": [
+        "type"
+      ],
+      "masks": {
+        "top": 16,
+        "bottom": 0,
+        "double": 511
+      },
+      "instrument": "trumpet_oxidized",
+      "above": false,
+      "ids": [
+        "oxidized_cut_copper_slab",
+        "waxed_oxidized_cut_copper_slab"
+      ]
+    },
+    {
+      "keys": [],
+      "masks": {
+        "": 0
+      },
+      "instrument": "snare",
+      "above": false,
+      "ids": [
+        "heavy_core"
+      ]
+    }
+  ],
+  "legacy": {
+    "version": 4189,
+    "overrides": {
+      "chain": {
+        "keys": [],
+        "masks": {
+          "": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "honey_block": {
+        "keys": [],
+        "masks": {
+          "": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "copper_block": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "exposed_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "weathered_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "oxidized_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "oxidized_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "weathered_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "exposed_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "oxidized_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "weathered_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "exposed_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_oxidized_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_weathered_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_exposed_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_chiseled_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "oxidized_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "weathered_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "exposed_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "oxidized_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "weathered_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "exposed_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_copper_block": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_weathered_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_exposed_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_oxidized_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_oxidized_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_weathered_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_exposed_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_cut_copper": {
+        "keys": [],
+        "masks": {
+          "": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_oxidized_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_weathered_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_exposed_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_cut_copper_stairs": {
+        "keys": [
+          "facing",
+          "half",
+          "shape"
+        ],
+        "masks": {
+          "north,top,straight": 280,
+          "north,top,inner_left": 346,
+          "north,top,inner_right": 313,
+          "north,top,outer_left": 16,
+          "north,top,outer_right": 16,
+          "north,bottom,straight": 264,
+          "north,bottom,inner_left": 330,
+          "north,bottom,inner_right": 297,
+          "north,bottom,outer_left": 0,
+          "north,bottom,outer_right": 0,
+          "south,top,straight": 148,
+          "south,top,inner_left": 181,
+          "south,top,inner_right": 214,
+          "south,top,outer_left": 16,
+          "south,top,outer_right": 16,
+          "south,bottom,straight": 132,
+          "south,bottom,inner_left": 165,
+          "south,bottom,inner_right": 198,
+          "south,bottom,outer_left": 0,
+          "south,bottom,outer_right": 0,
+          "west,top,straight": 82,
+          "west,top,inner_left": 214,
+          "west,top,inner_right": 346,
+          "west,top,outer_left": 16,
+          "west,top,outer_right": 16,
+          "west,bottom,straight": 66,
+          "west,bottom,inner_left": 198,
+          "west,bottom,inner_right": 330,
+          "west,bottom,outer_left": 0,
+          "west,bottom,outer_right": 0,
+          "east,top,straight": 49,
+          "east,top,inner_left": 313,
+          "east,top,inner_right": 181,
+          "east,top,outer_left": 16,
+          "east,top,outer_right": 16,
+          "east,bottom,straight": 33,
+          "east,bottom,inner_left": 297,
+          "east,bottom,inner_right": 165,
+          "east,bottom,outer_left": 0,
+          "east,bottom,outer_right": 0
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_oxidized_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_weathered_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_exposed_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      },
+      "waxed_cut_copper_slab": {
+        "keys": [
+          "type"
+        ],
+        "masks": {
+          "top": 16,
+          "bottom": 0,
+          "double": 511
+        },
+        "instrument": "harp",
+        "above": false
+      }
+    }
+  }
+}

@@ -96,8 +96,13 @@ const labels: Record<Scheduled['action'], string> = {
   wake: '恢复检查',
   dispense: '投掷或发射',
   craft: '合成',
+  compost: '堆肥成熟',
   sensor: '复查接触',
   refill: '水源补水检查',
+  flow: '流体更新',
+  gravity: '重力方块下落检查',
+  scaffold: '脚手架支撑检查',
+  leaves: '树叶距离检查',
 }
 function contains(p: Vec | undefined, target: Vec) {
   return (
@@ -127,6 +132,12 @@ export class MicroLog {
     MicroQuery,
     'focus' | 'probes' | 'phase' | 'causeOrder' | 'lookback' | 'probeIndex'
   >
+  private countOnly = false
+  static counter() {
+    const log = new MicroLog({ tick: 0, deep: false })
+    log.countOnly = true
+    return log
+  }
   constructor(query: MicroLog['query'] & Pick<MicroQuery, 'tick' | 'deep'>) {
     this.query = query
     this.tick = query.tick
@@ -205,6 +216,7 @@ export class MicroLog {
   ) {
     const r = this.result
     const order = ++r.total
+    if (this.countOnly) return
     const { focus, probes, phase, causeOrder } = this.query
     const p = this.phase
     if (r.probe) {

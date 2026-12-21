@@ -1,5 +1,6 @@
 // Run after final-machines.mjs. Use the shipped offline page and its Worker.
 // Check direct UI startup and steps, then restore an independently built 200 gt record.
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chromium } from 'playwright-core'
@@ -148,7 +149,7 @@ try {
     assert.ok(
       await p.locator('#stage canvas').evaluate((c) => !c.getContext('webgl2').isContextLost()),
     )
-    await click('重置')
+    await resetSession(p)
     await clock(0)
     await click('退出模拟')
     await idle()

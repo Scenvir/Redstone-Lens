@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -250,7 +251,7 @@ try {
   await click('+2 gt')
   await tick(3)
   assert.equal((await pixels()).ink, 0, 'a drop leaving the selected X slice must disappear')
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   assert.deepEqual(await pixels(), origin, 'reset must restore the same sprite in the slice')
   await click('退出模拟')

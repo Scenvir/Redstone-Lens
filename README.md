@@ -2,9 +2,11 @@
 
 在浏览器里离线查看、编辑和模拟 Minecraft Java 版的 `.litematic` 投影。可以剖开机器查库存，在漫游视角搭建电路，或逐刻追踪一次活塞动作。
 
-[下载独立 HTML](https://github.com/Scenvir/Redstone-Lens/releases/latest/download/Redstone-Lens.html) · [下载 v1.1.0 完整包](https://github.com/Scenvir/Redstone-Lens/releases/download/v1.1.0/Redstone-Lens-1.1.0.zip) · [使用指南](docs/guide.md) · [脚本接口](docs/api.md) · [发行记录](https://github.com/Scenvir/Redstone-Lens/releases)
+[下载独立 HTML](https://github.com/Scenvir/Redstone-Lens/releases/latest/download/Redstone-Lens.html) · [下载 v1.2.0 完整包](https://github.com/Scenvir/Redstone-Lens/releases/download/v1.2.0/Redstone-Lens-1.2.0.zip) · [使用指南](docs/guide.md) · [脚本接口](docs/api.md) · [发行记录](https://github.com/Scenvir/Redstone-Lens/releases)
 
-**推荐第一次使用时下载 ZIP。** 解压后打开 `Redstone-Lens.html`，把同目录的 `Regions-1.1.0.litematic` 拖入页面。在「图层 → 投影分区」依次突出显示两座平台，沿红石线找到另一端的灯。想直接看微时序，可以打开 `MicroTiming-1.1.0.lens`，在「波形 → 微时序」选第 3 游戏刻。
+**推荐第一次使用时下载 ZIP。** 解压后打开 `Redstone-Lens.html`，把同目录的 `Regions-1.2.0.litematic` 拖入页面。在「图层 → 投影分区」依次突出显示两座平台，沿红石线找到另一端的灯。想直接看微时序，可以打开 `MicroTiming-1.2.0.lens`，在「波形 → 微时序」选第 3 游戏刻。
+
+**v1.2.0 新练习**　打开 `Distance.lens`，逐刻观察原木靠近时树叶的距离和脚手架底板变化。打开 `Pearl-Cannon.lens`，点两次「下一个事件」，依次检查爆炸冲击和珍珠落点。用「模拟可信度」检查初态、开关和版本差异，再到「运行摘要」查本次实际触发的异常。
 
 **试用 main 的新功能**　打开 [自动构建](https://github.com/Scenvir/Redstone-Lens/actions/workflows/release.yml)，登录 GitHub 后从成功运行的 Artifacts 下载 `Redstone-Lens-<提交号>`。解压后可直接打开 HTML。进入「波形 → 微时序」，勾选「深度追踪」，点选事件后用「追溯触发」查看上游。正式版仍从上方发行记录下载。
 
@@ -51,13 +53,14 @@ node .\lens-cli.mjs .\ProbeHandoff.lens --at 1,1,3 --csv
 
 预览、编辑和模拟最多支持 20 万个非空气方块与实体，单次绘制上限为 160 万个面。投影中过大的结构可用剖切查看。模拟在独立副本上运行，导出投影保留模拟开始前的状态。大型选区的旋转、重放和导出可能需要几秒。
 
-基础规则参考 Java 26.4，可选择部分旧版投掷物规则。区块运算范围可手动设置。原存档的计划刻、加载历史、一般流体扩散、传送门跨维度运输、珍珠传送和爆炸冲量等仍有缺口。朝向与坐标也可能改变红石时序。使用复杂机器前，请在目标游戏版本中复核。
+基础规则参考 Java 26.4，可选择部分旧版投掷物规则。区块运算范围可手动设置。可开启主世界水流与熔岩、TNT 爆炸冲击和地形破坏。原存档的计划刻和加载历史无法完整还原，复杂掉落和碰撞仍有近似，尚未模拟跨维度运输和珍珠传送。朝向与坐标也可能改变红石时序。使用复杂机器前，请在目标游戏版本中复核。
 
 ## 文档
 
-- [正式版指南与七个练习](docs/guide.md)
+- [使用指南与示例回放](docs/guide.md)
 - [JavaScript、TypeScript 与命令行](docs/api.md)
 - [模拟与检查参考](docs/reference.md)
+- [整机性能与双版本原版对照](docs/performance.md)
 - [构建、测试和打包](docs/testing.md)
 - [未来展望](docs/roadmap.md)
 - [早期开发记录](docs/history.md) · [相机测试](docs/camera-study.md) · [渲染测试](docs/rendering-study.md)

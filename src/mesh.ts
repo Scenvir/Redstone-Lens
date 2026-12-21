@@ -3,7 +3,7 @@ import { previewFaces } from './limits.ts'
 import { boatTexture, panels } from './entity-model.ts'
 import { chestModel } from './chest.ts'
 import * as T from 'three'
-import { boxes, color, isStorage } from './models.ts'
+import { boxes, color, isStorage, unpoweredDust } from './models.ts'
 import { railAngles } from './rails.ts'
 import { hasWater, isRail, WaterGrid } from './water.ts'
 import { simple, type Part, type Vec } from './litematic.ts'
@@ -87,7 +87,7 @@ export function bounds(p: Part) {
       ? p.nbt.Small
         ? [0.25, 0.9875]
         : [0.5, 1.975]
-      : k === 'tnt'
+      : k === 'tnt' || k === 'falling_block'
         ? [0.98, 0.98]
         : k.includes('minecart')
           ? [0.98, 0.7]
@@ -584,7 +584,7 @@ export function assemble(
         }
         shade.setHex(tint ?? (tile ? 0xffffff : col))
         if (!tint && face?.tintindex != null) {
-          if (k === 'redstone_wire') shade.setHex(+state.power ? 0xff3321 : 0xae192d)
+          if (k === 'redstone_wire') shade.setHex(+state.power ? 0xff3321 : unpoweredDust)
           else if (/grass|leaves|vine/.test(k)) shade.setHex(0x87c667)
         }
         const light =
@@ -595,7 +595,13 @@ export function assemble(
     }
     const chest = pack && chestModel(part)
     const chestTile = chest && image(chest.texture)
-    const shapes = (!entity || k === 'tnt') && pack ? pack.shape(part) : []
+    const falling = k === 'falling_block' && part.nbt?.BlockState
+    const shapes =
+      falling && pack && typeof falling.Name === 'string'
+        ? pack.shape({ ...part, id: falling.Name, state: falling.Properties ?? {} })
+        : (!entity || k === 'tnt') && pack
+          ? pack.shape(part)
+          : []
     if (shapes.length) {
       for (const { x, y, model } of shapes) {
         rotation.setFromEuler(new T.Euler(-x * rad, -y * rad, 0, 'YXZ'))

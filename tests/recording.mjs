@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -113,6 +114,18 @@ try {
   await open(rec(bytes))
   await tick(2)
   assert.deepEqual(await read(), ['15', '15'])
+  await click('模拟')
+  await click('重置模拟…')
+  assert.match(await p.getByRole('dialog').innerText(), /12 gt.*2 次操作/)
+  await click('取消')
+  assert.deepEqual((await decodeRecording(await save())).record.actions, record.actions)
+  await click('回到开头')
+  await tick(0)
+  const again = (await decodeRecording(await save())).record
+  assert.equal(again.end, 12)
+  assert.deepEqual(again.actions, record.actions)
+  await seek(2)
+  await click('波形')
   assert.equal(await p.getByLabel('模拟速度').inputValue(), '40')
   assert.equal(await p.getByLabel('A 断点').inputValue(), 'change')
   await click('运行')
@@ -192,7 +205,7 @@ try {
   await p.setViewportSize({ width: 1366, height: 900 })
   await open(rec(example))
   await tick(1)
-  await click('重置')
+  await resetSession(p)
   await tick(0)
   assert.equal(await p.getByLabel('模拟时间轴').getAttribute('max'), '0')
   console.log(

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { type Part, type Vec, simple } from './litematic'
 import { center, included, type Filters } from './mesh'
-import { color, isStorage, names } from './models'
+import { color, isStorage, names, unpoweredDust } from './models'
 import { output, directions, measure, known, equipment, type Network } from './inspection'
 import type { Pack } from './assets'
 
@@ -342,7 +342,8 @@ export function addLayers(g: T.Group, parts: Part[], f: Filters, net: Network, p
     if (f.power && k === 'composter') text = s.level ?? '0'
     if (text) {
       const y = diode ? 0.54 : k === 'composter' ? 1.04 : 0.14
-      const bg = k === 'redstone_wire' ? '#a5243c' : '#27304c'
+      const bg =
+        k !== 'redstone_wire' ? '#27304c' : +text ? '#a5243c' : '#' + unpoweredDust.toString(16)
       sprite(p, pos.clone().addScaledVector(up, y - 0.5), bg + text, () => label(text, bg), 0.52)
     }
   }

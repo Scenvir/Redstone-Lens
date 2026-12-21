@@ -88,6 +88,14 @@ try {
   await p.locator('[data-body-state="portal"]').waitFor()
   await p.getByRole('button', { name: '模拟', exact: true }).first().click()
   const warning = await p.locator('.confidence').textContent()
+  assert.match(await p.locator('.confidence summary').innerText(), /需复核/)
+  assert.match(await p.locator('[data-assessment=limit]').textContent(), /跨维度/)
+  assert.match(
+    await p.locator('[data-assessment=setting]').textContent(),
+    /动态水流与熔岩已关闭/,
+  )
+  assert.match(await p.locator('[data-assessment=version]').textContent(), /筛选样本/)
+  assert.match(await p.locator('[data-assessment=scope]').textContent(), /发射器/)
   for (const text of ['投影保存版本', '跨维度', '筛选样本', '置物架'])
     assert.ok(warning.includes(text), text)
   await p.locator('[data-portal-boats] summary').click()

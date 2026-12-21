@@ -1,7 +1,8 @@
 // Load the actual ZIP in an offline browser, including its embedded worker.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { unzipSync } from 'fflate'
@@ -29,8 +30,10 @@ writeFileSync(path, html)
 for (const name of [
   'lens.mjs',
   'lens-cli.mjs',
+  'door-report.mjs',
   'example.mjs',
   'ProbeHandoff.lens',
+  'DoorBench.litematic',
   'api.md',
   'lens.d.mts',
 ]) {
@@ -41,6 +44,25 @@ const node = (...args) =>
   execFileSync(process.execPath, args, { cwd: folder, encoding: 'utf8', windowsHide: true })
 assert.match(node('example.mjs'), /1 → 0 → 1/)
 assert.equal(node('lens-cli.mjs', '--version').trim(), lensVersion)
+const trial = basename(mkdtempSync(folder + '/trial-')) + '/results'
+const scan = JSON.parse(
+  node(
+    'lens-cli.mjs',
+    'DoorBench.litematic',
+    '--at',
+    '0,1,0',
+    '--door',
+    '3,1,0:3,1,1',
+    '--axis',
+    'x',
+    '--widths',
+    '0,6',
+    '--out',
+    trial,
+  ),
+)
+assert.equal(scan.fastest.period, 6)
+assert.equal(scan.tolerant.width, 4)
 const checks = JSON.parse(node('lens-cli.mjs', 'ProbeHandoff.lens', '--at', '1,1,3', '--history'))
 assert.deepEqual(
   checks.events.filter((e) => e.inputs).map((e) => e.inputs.length),
@@ -79,14 +101,24 @@ try {
     await page.locator('.overlay').waitFor({ state: 'hidden' })
     assert.deepEqual(await page.locator('[role=alert]').allTextContents(), [])
   }
+  await page.goto(pathToFileURL(folder + '/' + trial + '/index.html').href)
+  await page.getByRole('button', { name: '3 通过', exact: true }).click()
+  assert.match(await page.locator('#descr').innerText(), /完整周期 6 gt/)
+  await page.getByRole('button', { name: '0 未达到全闭', exact: true }).click()
+  assert.match(await page.locator('#title').innerText(), /未达到全闭/)
   await page.goto(pathToFileURL(path).href)
+  await load('fastest.lens', readFileSync(folder + '/' + trial + '/fastest.lens'))
+  await page.waitForFunction(() => document.querySelector('[data-clock]')?.textContent === '60 gt')
+  await click('退出模拟')
+  await page.locator('[data-clock]').waitFor({ state: 'hidden' })
+  console.log('PASS interactive door scan and ten cycles in the offline viewer')
   await load('Regions-' + lensVersion + '.litematic')
   await click('图层')
   await click('突出显示')
   assert.equal(await page.getByLabel('其他分区不透明度').inputValue(), '24')
   await click('显示全部分区')
   const replays = Object.keys(files).filter((name) => name.endsWith('.lens'))
-  assert.equal(replays.length, 6)
+  assert.equal(replays.length, 14)
   for (const name of replays) {
     const { record, version } = await decodeRecording(files[name])
     const run = await Lens.from(files[name])
@@ -116,7 +148,7 @@ try {
     assert.equal(await reading.innerText(), String(p.power))
   }
   console.log(
-    'PASS bundled CLI, example, six SDK replays and browser readings for API-generated replay',
+    'PASS bundled CLI, example, all SDK replays and browser readings for API-generated replay',
   )
   assert.deepEqual(errors, [])
   console.log('PASS offline ZIP, region focus, all replays', sha256(zip))

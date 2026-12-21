@@ -5,14 +5,69 @@ import assert from 'node:assert/strict'
 import { cases } from './cases.mjs'
 import { check } from './compare.mjs'
 import { Circuit } from '../../src/simulator.ts'
+import { DebuggerCore } from '../../src/tracing.ts'
 import { describeCircuit } from '../../src/circuit.ts'
 import { network } from '../../src/inspection.ts'
 import { rules } from '../../src/compatibility.ts'
 import { inventory } from '../../src/litematic.ts'
 import { bodySpecs } from '../../src/motion.ts'
 
-function lens(c, code, links) {
-  const arms = new Map(links)
+// These circuits have no autonomous tickers or moving blocks. The server's
+// observed queue deadlines plus recorded inputs give the exact event stops.
+const scheduledGroups = new Set([
+  'delay',
+  'lock',
+  'compare',
+  'subtract',
+  'handoff',
+  'observer',
+  'waxed_copper_bulb',
+  'redstone_wall_torch',
+  'burnout',
+  'random',
+  'analogObserver',
+  'decay',
+  'randomLoop',
+  'reduced',
+])
+function eventStops(c, ref, cells, options) {
+  if (!scheduledGroups.has(c.group)) return 0
+  const actions = c.inputs.map(([tick, index]) => ({
+    tick,
+    index,
+    type: 'input',
+    control: 'toggle',
+    value: 0,
+  }))
+  const expected = new Set(actions.map((a) => a.tick))
+  for (const [, , queue] of ref.changes)
+    for (const [, due] of queue.matchAll(/@(\d+):/g)) if (+due <= c.end) expected.add(+due)
+  const core = new DebuggerCore()
+  core.request({ type: 'load', cells, options, probes: [] })
+  let previous = 0
+  for (const tick of [...expected].sort((a, b) => a - b)) {
+    let frame = core.request({ type: 'next', actions: actions.filter((a) => a.tick > previous) })
+    if (frame.eventSearch === 'preview')
+      frame = core.request({
+        type: 'load',
+        cells,
+        options,
+        probes: [],
+        replay: { tick: previous, actions, nextEvent: true },
+      })
+    assert.equal(frame.tick, tick, c.name + ' next event after ' + previous)
+    assert.equal(
+      frame.samples.at(-1).previousEvent,
+      previous,
+      c.name + ' previous event at ' + tick,
+    )
+    previous = tick
+  }
+  return expected.size
+}
+
+function lens(c, code, ref, results) {
+  const arms = new Map(ref.links)
   const parts = c.cells.map(({ id, pos, state, count }, i) => {
     if (arms.has(i)) {
       const [east, west, south, north] = arms.get(i).split(',')
@@ -45,11 +100,13 @@ function lens(c, code, links) {
         },
       ])
     : []
-  const l = new Circuit(spec.cells, bodies, {
+  const options = {
     origin: c.origin,
     daylight: true,
     ...rules(code, 'auto'),
-  })
+  }
+  results.eventStops += eventStops(c, ref, spec.cells, options)
+  const l = new Circuit(spec.cells, bodies, options)
   const watch = c.cells.flatMap((b, i) => (b.watch ? [i] : []))
   const s = [],
     q = [],
@@ -108,24 +165,23 @@ for (const [version, code] of [
     id,
     cases: plan.length,
     snapshots: 0,
+    eventStops: 0,
     passed: 0,
-    known: [],
     failures: [],
   })
   for (const [i, c] of plan.entries()) {
     const ref = capture[i]
-    const { first, known } = check(c, ref, lens(c, code, ref.links))
+    const { first } = check(c, ref, lens(c, code, ref, results))
     results.snapshots += c.end + 1
     if (first) results.failures.push(first)
-    else if (known) results.known.push({ name: c.name, detectorTicks: known })
     else results.passed++
   }
   console.log(
     version,
     results.passed + '/' + plan.length,
     'exact,',
-    results.known.length,
-    'known daylight cases,',
+    results.eventStops,
+    'event stops,',
     results.failures.length,
     'regressions',
   )

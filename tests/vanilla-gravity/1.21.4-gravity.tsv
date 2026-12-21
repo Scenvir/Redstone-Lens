@@ -1,0 +1,225 @@
+0 0 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+1 0 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:sand}
+2 0 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+3 0 Block{minecraft:water} Block{minecraft:air} Block{minecraft:sand}
+4 0 Block{minecraft:water} Block{minecraft:air} Block{minecraft:white_concrete_powder}
+5 0 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:sand}
+6 0 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:sand}
+7 0 Block{minecraft:air} Block{minecraft:air} Block{minecraft:gravel}
+8 0 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+0 1 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+1 1 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:sand}
+2 1 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+3 1 Block{minecraft:water} Block{minecraft:air} Block{minecraft:sand}
+4 1 Block{minecraft:water} Block{minecraft:air} Block{minecraft:white_concrete_powder}
+5 1 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:sand}
+6 1 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:sand}
+7 1 Block{minecraft:air} Block{minecraft:air} Block{minecraft:gravel}
+8 1 Block{minecraft:air} Block{minecraft:air} Block{minecraft:sand}
+0 2 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.96 -0.0392
+1 2 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.96 -0.0392
+2 2 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.96 -0.0392
+3 2 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.96 -0.0392
+4 2 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.96 -0.0392
+5 2 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.96 -0.0392
+6 2 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.96 -0.0392
+7 2 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.96 -0.0392
+8 2 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.96 -0.0392
+0 3 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.8808 -0.07761599999999999
+1 3 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.8808 -0.07761599999999999
+2 3 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.8808 -0.07761599999999999
+3 3 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.8808 -0.07761599999999999
+4 3 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.8808 -0.07761599999999999
+5 3 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.8808 -0.07761599999999999
+6 3 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.88080000000002 -0.07761599999999999
+7 3 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.88080000000002 -0.07761599999999999
+8 3 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.88080000000002 -0.07761599999999999
+0 4 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.763184 -0.11526368
+1 4 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.763184 -0.11526368
+2 4 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.763184 -0.11526368
+3 4 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.763184 -0.11526368
+4 4 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.763184 -0.11526368
+5 4 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.763184 -0.11526368
+6 4 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.76318400000002 -0.11526368
+7 4 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.76318400000002 -0.11526368
+8 4 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.76318400000002 -0.11526368 136.96 -0.0392
+0 5 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.60792031999999 -0.15215840639999997
+1 5 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.60792031999999 -0.15215840639999997
+2 5 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.60792031999999 -0.15215840639999997
+3 5 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.60792031999999 -0.15215840639999997
+4 5 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.60792031999999 -0.15215840639999997
+5 5 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.60792031999999 -0.15215840639999997
+6 5 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.60792032000003 -0.15215840639999997
+7 5 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.60792032000003 -0.15215840639999997
+8 5 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.60792032000003 -0.15215840639999997 136.88080000000002 -0.07761599999999999
+0 6 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.4157619136 -0.18831523827199997
+1 6 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.4157619136 -0.18831523827199997
+2 6 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.4157619136 -0.18831523827199997
+3 6 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.4157619136 -0.18831523827199997
+4 6 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.4157619136 -0.18831523827199997
+5 6 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.4157619136 -0.18831523827199997
+6 6 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.41576191360002 -0.18831523827199997
+7 6 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.41576191360002 -0.18831523827199997
+8 6 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.41576191360002 -0.18831523827199997 136.76318400000002 -0.11526368
+0 7 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.18744667532799 -0.22374893350655997
+1 7 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 99.18744667532799 -0.22374893350655997
+2 7 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 99.18744667532799 -0.22374893350655997
+3 7 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.18744667532799 -0.22374893350655997
+4 7 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 117.18744667532799 -0.22374893350655997
+5 7 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 117.18744667532799 -0.22374893350655997
+6 7 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 135.18744667532803 -0.22374893350655997
+7 7 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.18744667532803 -0.22374893350655997
+8 7 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 135.18744667532803 -0.22374893350655997 136.60792032000003 -0.15215840639999997
+0 8 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.92369774182143 -0.25847395483642877
+1 8 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 98.92369774182143 -0.25847395483642877
+2 8 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.92369774182143 -0.25847395483642877
+3 8 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.92369774182143 -0.25847395483642877
+4 8 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.92369774182143 -0.25847395483642877
+5 8 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 116.92369774182143 -0.25847395483642877
+6 8 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 134.92369774182148 -0.25847395483642877
+7 8 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.92369774182148 -0.25847395483642877
+8 8 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.92369774182148 -0.25847395483642877 136.41576191360002 -0.18831523827199997
+0 9 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.625223786985 -0.2925044757397002
+1 9 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 98.625223786985 -0.2925044757397002
+2 9 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.625223786985 -0.2925044757397002
+3 9 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.625223786985 -0.2925044757397002
+4 9 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.625223786985 -0.2925044757397002
+5 9 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 116.625223786985 -0.2925044757397002
+6 9 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 134.62522378698506 -0.2925044757397002
+7 9 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.62522378698506 -0.2925044757397002
+8 9 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.62522378698506 -0.2925044757397002 136.18744667532803 -0.22374893350655997
+0 10 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.2927193112453 -0.32585438622490615
+1 10 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 98.2927193112453 -0.32585438622490615
+2 10 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 98.2927193112453 -0.32585438622490615
+3 10 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.2927193112453 -0.32585438622490615
+4 10 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 116.2927193112453 -0.32585438622490615
+5 10 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 116.2927193112453 -0.32585438622490615
+6 10 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 134.29271931124535 -0.32585438622490615
+7 10 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.29271931124535 -0.32585438622490615
+8 10 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 134.29271931124535 -0.32585438622490615 135.92369774182148 -0.25847395483642877
+0 11 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.9268649250204 -0.358537298500408
+1 11 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 97.9268649250204 -0.358537298500408
+2 11 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.9268649250204 -0.358537298500408
+3 11 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.9268649250204 -0.358537298500408
+4 11 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.9268649250204 -0.358537298500408
+5 11 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 115.9268649250204 -0.358537298500408
+6 11 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 133.92686492502045 -0.358537298500408
+7 11 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.92686492502045 -0.358537298500408
+8 11 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.92686492502045 -0.358537298500408 135.62522378698506 -0.2925044757397002
+0 12 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.52832762651998 -0.3905665525303998
+1 12 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 97.52832762651998 -0.3905665525303998
+2 12 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.52832762651998 -0.3905665525303998
+3 12 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.52832762651998 -0.3905665525303998
+4 12 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.52832762651998 -0.3905665525303998
+5 12 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 115.52832762651998 -0.3905665525303998
+6 12 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 133.52832762652005 -0.3905665525303998
+7 12 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.52832762652005 -0.3905665525303998
+8 12 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.52832762652005 -0.3905665525303998 135.29271931124535 -0.32585438622490615
+0 13 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.09776107398959 -0.42195522147979175
+1 13 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 97.09776107398959 -0.42195522147979175
+2 13 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 97.09776107398959 -0.42195522147979175
+3 13 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.09776107398959 -0.42195522147979175
+4 13 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 115.09776107398959 -0.42195522147979175
+5 13 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 115.09776107398959 -0.42195522147979175
+6 13 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 133.09776107398966 -0.42195522147979175
+7 13 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.09776107398966 -0.42195522147979175
+8 13 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 133.09776107398966 -0.42195522147979175 134.92686492502045 -0.358537298500408
+0 14 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 96.63580585250979 -0.4527161170501959
+1 14 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 96.63580585250979 -0.4527161170501959
+2 14 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 96.63580585250979 -0.4527161170501959
+3 14 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 114.63580585250979 -0.4527161170501959
+4 14 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 114.63580585250979 -0.4527161170501959
+5 14 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 114.63580585250979 -0.4527161170501959
+6 14 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 132.63580585250986 -0.4527161170501959
+7 14 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 132.63580585250986 -0.4527161170501959
+8 14 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 132.63580585250986 -0.4527161170501959 134.52832762652005 -0.3905665525303998
+0 15 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 96.1430897354596 -0.48286179470919194
+1 15 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 96.1430897354596 -0.48286179470919194
+2 15 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 96.1430897354596 -0.48286179470919194
+3 15 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 114.1430897354596 -0.48286179470919194
+4 15 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 114.1430897354596 -0.48286179470919194
+5 15 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 114.1430897354596 -0.48286179470919194
+6 15 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 132.14308973545965 -0.48286179470919194
+7 15 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 132.14308973545965 -0.48286179470919194
+8 15 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 132.14308973545965 -0.48286179470919194 134.09776107398966 -0.42195522147979175
+0 16 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 95.62022794075041 -0.512404558815008
+1 16 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 95.62022794075041 -0.512404558815008
+2 16 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 95.62022794075041 -0.512404558815008
+3 16 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 113.62022794075041 -0.512404558815008
+4 16 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 16 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 113.62022794075041 -0.512404558815008
+6 16 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 131.62022794075045 -0.512404558815008
+7 16 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 131.62022794075045 -0.512404558815008
+8 16 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 131.62022794075045 -0.512404558815008 133.63580585250986 -0.4527161170501959
+0 17 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 95.0678233819354 -0.5413564676387079
+1 17 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 95.0678233819354 -0.5413564676387079
+2 17 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 95.0678233819354 -0.5413564676387079
+3 17 Block{minecraft:water} Block{minecraft:air} Block{minecraft:air} 113.0678233819354 -0.5413564676387079
+4 17 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 17 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 113.0678233819354 -0.5413564676387079
+6 17 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 131.06782338193545 -0.5413564676387079
+7 17 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 131.06782338193545 -0.5413564676387079
+8 17 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 131.06782338193545 -0.5413564676387079 133.14308973545965 -0.48286179470919194
+0 18 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 18 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 18 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 18 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 18 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 18 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 18 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 18 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 18 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air} 132.62022794075045 -0.512404558815008
+0 19 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 19 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 19 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 19 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 19 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 19 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 19 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 19 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 19 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air} 132.06782338193545 -0.5413564676387079
+0 20 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 20 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 20 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 20 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 20 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 20 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 20 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 20 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 20 Block{minecraft:sand} Block{minecraft:red_sand} Block{minecraft:air}
+0 21 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 21 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 21 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 21 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 21 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 21 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 21 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 21 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 21 Block{minecraft:sand} Block{minecraft:red_sand} Block{minecraft:air}
+0 22 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 22 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 22 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 22 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 22 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 22 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 22 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 22 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 22 Block{minecraft:sand} Block{minecraft:red_sand} Block{minecraft:air}
+0 23 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 23 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 23 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 23 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 23 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 23 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 23 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 23 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 23 Block{minecraft:sand} Block{minecraft:red_sand} Block{minecraft:air}
+0 24 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+1 24 Block{minecraft:torch} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+2 24 Block{minecraft:air} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+3 24 Block{minecraft:sand} Block{minecraft:air} Block{minecraft:air}
+4 24 Block{minecraft:white_concrete} Block{minecraft:air} Block{minecraft:air}
+5 24 Block{minecraft:rail} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+6 24 Block{minecraft:redstone_wire} Block{minecraft:air} Block{minecraft:air} 1 minecraft:sand
+7 24 Block{minecraft:gravel} Block{minecraft:air} Block{minecraft:air}
+8 24 Block{minecraft:sand} Block{minecraft:red_sand} Block{minecraft:air}

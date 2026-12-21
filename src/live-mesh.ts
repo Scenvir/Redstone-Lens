@@ -1,7 +1,18 @@
 import * as T from 'three'
-import { assemble, clear, renderCell, waterGrid, type Filters, type SharedMesh } from './mesh.ts'
+import {
+  assemble,
+  clear,
+  included,
+  renderCell,
+  waterGrid,
+  type Filters,
+  type SharedMesh,
+} from './mesh.ts'
 import { component } from './circuit.ts'
-import { simple, type Part } from './litematic.ts'
+import { gravityBlock } from './gravity.ts'
+import { washed } from './fragile.ts'
+import { hasWater } from './water.ts'
+import { simple, type Part, type Vec } from './litematic.ts'
 import type { Pack } from './assets'
 
 type Bucket = { parts: Part[]; group: T.Group; faces: number; active: boolean }
@@ -48,6 +59,8 @@ function patchAttribute(
 export class LiveMesh {
   private owners = new Map<Part, Bucket>()
   private shared: SharedMesh
+  private wet = new Map<Part, Vec>()
+  private waterAt = new Map<string, Part>()
   fallback = 0
   private filters: Filters
   private pack: Pack | undefined
@@ -66,10 +79,27 @@ export class LiveMesh {
     const fixed: Part[] = [],
       buckets: Bucket[] = []
     const tails = new Map<string, Bucket>()
-    const moving = parts.some((p) => p.kind === 'block' && component(simple(p.id)) === 'piston')
+    const moving = parts.some(
+      (p) => p.kind === 'block' && ['piston', 'tnt'].includes(component(simple(p.id))),
+    )
     for (const p of parts) {
+      const water = p.kind === 'block' && hasWater(simple(p.id), p)
+      if (water && !p.hidden) {
+        this.wet.set(p, p.pos)
+        this.waterAt.set(p.pos.join(), p)
+      }
       const passive = ['passive', 'source'].includes(component(simple(p.id)))
-      if (p.kind === 'entity' ? !p.velocity : !p.synthetic && !moving && passive) {
+      if (
+        p.kind === 'entity'
+          ? !p.velocity
+          : !p.synthetic &&
+            !moving &&
+            passive &&
+            !water &&
+            simple(p.id) !== 'lava' &&
+            !washed(simple(p.id)) &&
+            !gravityBlock(simple(p.id))
+      ) {
         fixed.push(p)
         continue
       }
@@ -173,8 +203,36 @@ export class LiveMesh {
   }
   update(parts: Part[], filters: Filters) {
     this.filters = filters
-    const dirty = new Map<Bucket, Part[]>()
+    // Remove all old positions first. Pistons and rewind can replace one
+    // water cell with another at the same position in a single frame.
+    const surfaces: Vec[] = []
     for (const p of parts) {
+      const pos = this.wet.get(p)
+      if (!pos) continue
+      this.shared.water!.remove(pos.join())
+      this.waterAt.delete(pos.join())
+      this.wet.delete(p)
+      surfaces.push(pos)
+    }
+    for (const p of parts) {
+      if (p.hidden || p.kind !== 'block' || !hasWater(simple(p.id), p)) continue
+      this.shared.water!.add(p, included(p, filters))
+      this.wet.set(p, p.pos)
+      this.waterAt.set(p.pos.join(), p)
+      surfaces.push(p.pos)
+    }
+    const changed = new Set(parts)
+    // Corner heights also depend on diagonal cells and the layer above.
+    for (const [x, y, z] of surfaces) {
+      for (let a = x - 1; a <= x + 1; a++)
+        for (let b = z - 1; b <= z + 1; b++)
+          for (let h = y - 1; h <= y + 1; h++) {
+            const p = this.waterAt.get([a, h, b].join())
+            if (p) changed.add(p)
+          }
+    }
+    const dirty = new Map<Bucket, Part[]>()
+    for (const p of changed) {
       const owner = this.owners.get(p)
       if (!owner) continue
       const changes = dirty.get(owner)

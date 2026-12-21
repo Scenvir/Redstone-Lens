@@ -1,3 +1,4 @@
+import { connectionMask } from './panes.ts'
 import { component, solid, type Cell } from './circuit.ts'
 import { simple, type Part, type Vec } from './litematic.ts'
 import { shift, directions } from './pistons.ts'
@@ -71,7 +72,11 @@ function wire(c: Cell, at: (v: Vec) => Cell | undefined) {
         ((kind === 'comparator' || kind === 'repeater') && facing >> 1 === d >> 1) ||
         (kind === 'observer' && facing === d))
     state[directions[d]] =
-      climb && !n.id.endsWith('_slab') ? 'up' : climb || down || connects ? 'side' : 'none'
+      climb && connectionMask(n) & (32 << (d ^ 1))
+        ? 'up'
+        : climb || down || connects
+          ? 'side'
+          : 'none'
     if (climb || down || connects) links.push(d)
   }
   if (links.length === 1) state[directions[links[0] ^ 1]] = 'side'

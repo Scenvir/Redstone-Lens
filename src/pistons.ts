@@ -1,3 +1,6 @@
+import { popped } from './fragile.ts'
+import { positionKey } from './spatial.ts'
+import registry from './piston-data.json' with { type: 'json' }
 import type { Cell } from './circuit.ts'
 import type { Vec } from './litematic.ts'
 
@@ -28,12 +31,12 @@ export function pistonLayout(source: Cell[]): Cell[] {
   )
     return source
   const cells = source.slice(),
-    occupied = new Map(source.map((c, i) => [c.pos.join(), i]))
+    occupied = new Map(source.map((c, i) => [positionKey(...c.pos), i]))
   source.forEach((c, i) => {
     if (!pistonBase(c.id) || c.head !== undefined) return
     const facing = c.state.facing
     const pos = shift(c.pos, Math.max(0, directions.indexOf(facing)))
-    const at = occupied.get(pos.join())
+    const at = occupied.get(positionKey(...pos))
     const extended = c.state.extended === 'true'
     let head =
       extended &&
@@ -51,7 +54,7 @@ export function pistonLayout(source: Cell[]): Cell[] {
         hidden,
         state: { facing, type: c.id === 'sticky_piston' ? 'sticky' : 'normal', short: 'false' },
       })
-      if (!hidden) occupied.set(pos.join(), head)
+      if (!hidden) occupied.set(positionKey(...pos), head)
     }
     cells[i] = { ...c, head }
   })
@@ -76,26 +79,19 @@ export function pistonLayout(source: Cell[]): Cell[] {
 }
 
 const sticky = (id: string) => id === 'slime_block' || id === 'honey_block'
-// Conservative move list. Block entities, break-on-push parts and unknown blocks
-// stay in place until their individual Minecraft push reactions are modeled.
-const movableBlock =
-  /^(?:stone|smooth_stone|cobblestone|andesite|granite|diorite|polished_(?:andesite|granite|diorite)|deepslate|cobbled_deepslate|dirt|grass_block|netherrack|sandstone|smooth_quartz|glass|tinted_glass|terracotta|bricks|slime_block|honey_block|redstone_block|redstone_lamp|observer|target|note_block|sea_lantern|glowstone|prismarine|dark_prismarine|(?:quartz|iron|gold|copper|diamond|coal|lapis|emerald|netherite|bone|amethyst|hay|moss)_block|[a-z_]+_(?:wool|concrete|stained_glass|terracotta|planks|log|wood|bricks|copper|copper_bulb|ore|slab|stairs))$/
+// Java 26.4 default states. Handle state-dependent bases and deployed
+// boxes separately. Unknown blocks and unsupported drops stay in place.
+const movableBlock = new Set(registry.movable)
+const pushOnly = new Set(registry.pushOnly)
+const fluid = (id: string) => id === 'water' || id === 'lava' || id === 'bubble_column'
 export const wetPayload = (id: string) =>
-  /^(?:(?:powered_|activator_|detector_)?rail|iron_bars|glass_pane|[a-z_]+_(?:stained_glass_pane|trapdoor|slab|stairs|fence|wall))$/.test(
+  /^(?:(?:powered_|activator_|detector_)?rail|iron_bars|(?:[a-z_]+_)?copper_bars|glass_pane|[a-z_]+_(?:stained_glass_pane|trapdoor|slab|stairs|fence|wall))$/.test(
     id,
   )
 function movable(c: Cell) {
   if (c.fixed || c.storage || c.stock) return false
-  if (wetPayload(c.id)) return true
-  if (c.state.waterlogged === 'true') return false
-  if (
-    /^(?:powder_snow|composter|chiseled_quartz_block|quartz_pillar|tnt|[a-z_]+_(?:fence_gate|coral_wall_fan))$/.test(
-      c.id,
-    )
-  )
-    return true
   if (pistonBase(c.id)) return c.state.extended !== 'true'
-  return movableBlock.test(c.id)
+  return movableBlock.has(c.id) || pushOnly.has(c.id)
 }
 export type PistonPlan = {
   payload: number[]
@@ -103,6 +99,8 @@ export type PistonPlan = {
   blocker?: number
   silentHead?: boolean
   breakBoxes?: number[]
+  fragile?: number[]
+  displaceFluids?: number[]
 }
 export function planPiston(
   cells: Cell[],
@@ -117,13 +115,20 @@ export function planPiston(
   const first = at(shift(c.pos, dir, extend ? 1 : 2))
   const empty = { payload: [], blocked: false }
   if (first < 0 || (!extend && c.id !== 'sticky_piston')) return empty
-  if (extend && cells[first].deployed && !locked(first)) return { ...empty, breakBoxes: [first] }
+  const fragile = new Set<number>()
+  const crush = (i: number) => popped(cells[i].id) && !cells[i].storage && !locked(i)
+  if (extend && crush(first)) return { ...empty, fragile: [first] }
+  if (extend && cells[first].deployed && !locked(first))
+    return { ...empty, breakBoxes: [first] }
+  if (extend && fluid(cells[first].id) && !locked(first))
+    return { ...empty, displaceFluids: [first] }
+  const displaceFluids = new Set<number>()
   const group: number[] = []
   const breakBoxes = new Set<number>()
   const canMove = (i: number) => i !== base && !locked(i) && movable(cells[i])
   // A non-pullable first block falls back to normal head removal. Once
   // resolution starts, Java has already cleared the head without notifications.
-  if ((!extend && cells[first].id.endsWith('_glazed_terracotta')) || !canMove(first))
+  if ((!extend && pushOnly.has(cells[first].id)) || !canMove(first))
     return { payload: [], blocked: extend, blocker: first }
   const failure: PistonPlan = { payload: [], blocked: extend, silentHead: !extend }
   const next = (i: number, d: number) => {
@@ -132,7 +137,7 @@ export function planPiston(
   }
   const sticks = (i: number, j: number) =>
     j >= 0 &&
-    !cells[j].id.endsWith('_glazed_terracotta') &&
+    !pushOnly.has(cells[j].id) &&
     (!sticky(cells[j].id) || cells[i].id === cells[j].id)
   // Resolve a push line before its side branches. If it rejoins an earlier
   // line, insert it behind the contact. Placement runs in reverse order.
@@ -153,8 +158,16 @@ export function planPiston(
       }
       // A box at the end of a push line breaks even when another block
       // separates it from the piston. Side adhesion alone never breaks a box.
+      if (crush(j)) {
+        fragile.add(j)
+        break
+      }
       if (cells[j].deployed && !locked(j)) {
         breakBoxes.add(j)
+        break
+      }
+      if (fluid(cells[j].id) && !locked(j)) {
+        displaceFluids.add(j)
         break
       }
       if (!canMove(j)) {
@@ -183,6 +196,8 @@ export function planPiston(
   return {
     payload: group.reverse(),
     blocked: false,
+    ...(fragile.size ? { fragile: [...fragile].reverse() } : {}),
+    ...(displaceFluids.size ? { displaceFluids: [...displaceFluids].reverse() } : {}),
     ...(breakBoxes.size ? { breakBoxes: [...breakBoxes].reverse() } : {}),
   }
 }

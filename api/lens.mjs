@@ -1,3 +1,4 @@
+import { defaultSeed } from '../src/random.ts'
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,15 +8,18 @@ import { decode, simple } from '../src/litematic.ts'
 import {
   decodeRecording,
   encodeRecording,
+  seededRecording,
   lensVersion,
   recordLimit,
   validateTargets,
 } from '../src/recording.ts'
 import { traceTick } from '../src/micro-replay.ts'
 import { analyzeProbe } from '../src/probe.ts'
+import { scanSeeds } from '../src/seed-scan.ts'
 import { scanPositions } from '../src/scan.ts'
 import { prepareSession } from '../src/session-setup.ts'
 import { Circuit } from '../src/simulator.ts'
+import { scanDoor } from './door.mjs'
 
 function integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (!Number.isSafeInteger(n) || n < min || n > max)
@@ -59,24 +63,37 @@ async function from(bytes, options = {}) {
     probes: [],
     scopeOpen: false,
   }
-  for (const key of ['physics', 'transport', 'daylight', 'refreshOnLoad']) {
+  for (const key of [
+    'physics',
+    'transport',
+    'daylight',
+    'waterFlow',
+    'explosions',
+    'noDrops',
+    'refreshOnLoad',
+  ]) {
     if (options[key] !== undefined) {
       if (typeof options[key] !== 'boolean') throw TypeError(key + ' 必须是布尔值')
       record[key] = options[key]
     }
   }
+  if (options.seed !== undefined) record.seed = integer(options.seed, 'seed', 0, 0xffffffff)
+  if (record.explosions && !record.physics) throw Error('模拟爆炸破坏需要开启实体运动')
+  if (record.explosions) record.seed ??= defaultSeed
   if (options.throwChoice !== undefined) {
     if (!['auto', 'modern', '1.21.4', '1.21.1', '1.20.1'].includes(options.throwChoice))
       throw TypeError('未知投掷物规则')
     record.throwChoice = options.throwChoice
   }
-  if (!record.physics && record.actions.some((a) => a.type === 'launch'))
+  if (!record.physics && record.actions.some((a) => a.type === 'launch' || a.type === 'throwPearl'))
     throw Error('回放含实体发射操作，不能关闭实体模拟')
   record.origin = coordinate(options.origin ?? record.origin)
   const { spec, bodies, entities, capacity, blocks } = prepareSession(
     scene,
     record.physics,
     record.transport,
+    record.waterFlow,
+    record.actions.some((a) => a.type === 'throwPearl'),
   )
   const cells = spec.cells
   validateTargets(record, cells, entities.length, capacity)
@@ -85,6 +102,10 @@ async function from(bytes, options = {}) {
     physics,
     transport,
     daylight,
+    seed: record.seed,
+    explosions: record.explosions,
+    noDrops: record.noDrops,
+    waterFlow: record.waterFlow ? { min: scene.min, max: scene.max } : undefined,
     origin,
     refreshOnLoad,
     chunks,
@@ -102,24 +123,21 @@ async function from(bytes, options = {}) {
   function writable() {
     if (testing) throw Error('runUntil 条件内只能读取模拟状态')
   }
-  function apply() {
-    while (actions[cursor]?.tick === sim.tick) {
-      const a = actions[cursor++]
-      if (a.type === 'input') sim.input(a.index, a.control, a.value)
-      else if (a.type === 'launch') sim.launch(a.index, a.velocity)
-      else sim.setChunks(a.chunks)
+  function play(run, timeline, next, target) {
+    for (;;) {
+      while (timeline[next]?.tick === run.tick) {
+        run.applyAction(timeline[next++])
+      }
+      if (run.tick === target) return next
+      run.step(Math.min(target, timeline[next]?.tick ?? target) - run.tick)
     }
   }
   function advance(target) {
-    while (sim.tick < target) {
-      sim.step(Math.min(target, actions[cursor]?.tick ?? target) - sim.tick)
-      apply()
-    }
+    cursor = play(sim, actions, cursor, target)
   }
   function reset(tick) {
     cursor = 0
     sim = new Circuit(cells, bodies, config)
-    apply()
     advance(tick)
   }
   // Do not automatically run an unbounded timeline from an imported file.
@@ -194,7 +212,11 @@ async function from(bytes, options = {}) {
         },
         get inventory() {
           const stock = sim.cells[index].stock
-          return stock?.items.map(({ slot, id, count }) => ({ slot, id, count }))
+          return stock?.items.map(({ slot, id, count }) => ({
+            slot,
+            id,
+            count,
+          }))
         },
         read() {
           return {
@@ -247,9 +269,27 @@ async function from(bytes, options = {}) {
       throw TypeError('请使用本次模拟的方块')
     return block.index
   }
+  function serialize(tick, timeline, watch, end, focus) {
+    const { editing, hitOrder, cursor: oldCursor, ...base } = record
+    return encodeRecording(originalName, original, {
+      ...base,
+      tick,
+      end,
+      actions: timeline,
+      probes: watch,
+      scopeOpen: watch.length > 0,
+      cursor: focus,
+    })
+  }
   const api = Object.freeze({
     get tick() {
       return sim.tick
+    },
+    get pending() {
+      return sim.pending
+    },
+    get movingPistons() {
+      return sim.movingPistons
     },
     get probes() {
       return probes.map((p) => byIndex(p.index))
@@ -264,6 +304,11 @@ async function from(bytes, options = {}) {
         physics,
         transport,
         daylight,
+        waterFlow: !!record.waterFlow,
+        seed: record.seed ?? defaultSeed,
+        explosions: !!record.explosions,
+        noDrops: !!record.noDrops,
+        blasts: structuredClone(sim.blasts),
         refreshOnLoad,
         throwChoice: record.throwChoice,
         blocks: blocks.length,
@@ -272,7 +317,10 @@ async function from(bytes, options = {}) {
         unsupported: structuredClone(spec.unsupported),
         unknownInventories: spec.unknown,
         excludedInventories: spec.excluded,
-        probes: probes.map((p) => ({ slot: p.slot, ...byIndex(p.index).read() })),
+        probes: probes.map((p) => ({
+          slot: p.slot,
+          ...byIndex(p.index).read(),
+        })),
       }
     },
     byIndex,
@@ -288,6 +336,13 @@ async function from(bytes, options = {}) {
     entities() {
       return sim.entityReadings()
     },
+    throwPearl(player) {
+      writable()
+      const input = structuredClone(player)
+      const index = sim.throwPearl(input)
+      append({ tick: sim.tick, type: 'throwPearl', player: input })
+      return index
+    },
     launch(index, velocity) {
       writable()
       if (!sim.entityReadings().some((b) => b.index === index && b.state !== 'portal'))
@@ -299,7 +354,12 @@ async function from(bytes, options = {}) {
       )
         throw RangeError('速度需要三个 -4 至 4 之间的数值')
       sim.launch(index, velocity)
-      append({ tick: sim.tick, type: 'launch', index, velocity: [...velocity] })
+      append({
+        tick: sim.tick,
+        type: 'launch',
+        index,
+        velocity: [...velocity],
+      })
     },
     probe(block) {
       writable()
@@ -343,7 +403,10 @@ async function from(bytes, options = {}) {
     },
     snapshot() {
       const token = Object.freeze({ tick: sim.tick })
-      snapshots.set(token, { actions: actions.slice(), probes: probes.slice() })
+      snapshots.set(token, {
+        actions: actions.slice(),
+        probes: probes.slice(),
+      })
       return token
     },
     restore(token) {
@@ -364,7 +427,11 @@ async function from(bytes, options = {}) {
     trace(tick, order, lookback) {
       integer(order, '事件编号', 1)
       if (lookback !== undefined) integer(lookback, '回看范围', 1, historyLimit)
-      const path = traceTick({ ...replay(tick), causeOrder: order, lookback }).path
+      const path = traceTick({
+        ...replay(tick),
+        causeOrder: order,
+        lookback,
+      }).path
       if (!path) throw RangeError('找不到该游戏刻的事件')
       return path
     },
@@ -375,18 +442,61 @@ async function from(bytes, options = {}) {
       const last = [...origin]
       last[axis] += 15 * stride
       coordinate(last)
-      return [...scanPositions({ ...replay(sim.tick), type: 'scan', axis, stride, origin })]
+      return [
+        ...scanPositions({
+          ...replay(sim.tick),
+          type: 'scan',
+          axis,
+          stride,
+          origin,
+        }),
+      ]
     },
-    async serialize() {
-      const { editing, hitOrder, cursor: oldCursor, ...base } = record
-      return encodeRecording(originalName, original, {
-        ...base,
-        tick: sim.tick,
+    scanSeeds(options) {
+      const settings = structuredClone(options)
+      const base = {
+        ...record,
+        actions: actions.slice(),
+        probes: probes.slice(),
         end: Math.max(record.end, sim.tick, actions.at(-1)?.tick ?? 0),
+      }
+      const result = scanSeeds({
+        type: 'seeds',
+        cells,
+        bodies,
+        options: config,
+        actions: base.actions,
+        config: settings,
+      })
+      const tested = new Set(result.trials.map((t) => t.seed))
+      const tick = settings.tick
+      return {
+        ...result,
+        async replay(seed) {
+          if (!tested.has(seed)) throw Error('该种子不在本次实验中')
+          return encodeRecording(originalName, original, seededRecording(base, seed, tick))
+        },
+      }
+    },
+    scanDoor(options) {
+      const start = sim.tick
+      const prefix = actions.slice(0, cursor)
+      const watch = probes.slice()
+      const fork = () => {
+        const branch = new Circuit(cells, bodies, config)
+        play(branch, prefix, 0, start)
+        return branch
+      }
+      const save = (tick, extra, focus) => serialize(tick, prefix.concat(extra), watch, tick, focus)
+      return scanDoor(sim, options, fork, save, watch, api.info())
+    },
+    serialize() {
+      return serialize(
+        sim.tick,
         actions,
         probes,
-        scopeOpen: probes.length > 0,
-      })
+        Math.max(record.end, sim.tick, actions.at(-1)?.tick ?? 0),
+      )
     },
   })
   return api

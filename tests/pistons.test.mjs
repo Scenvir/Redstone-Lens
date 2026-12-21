@@ -205,6 +205,30 @@ test('sticky short pulses preserve the water of the forced first block only', ()
   assert.equal(fixed.power[0], 0)
   assert.equal(fixed.cells[2].state.waterlogged, 'true')
 })
+test('event steps stop at piston BE, TE arrival and the shared fluid deadline', () => {
+  const core = new DebuggerCore()
+  const cells = [
+    base(),
+    lever(),
+    wetBlock('oak_trapdoor'),
+    block('stone', 2, -1),
+    ...[1, -1].map((z) => block('water', 2, 0, z, { level: '0' })),
+  ]
+  core.request({ type: 'load', cells, probes: [] })
+  core.request({ type: 'input', index: 1, control: 'toggle', value: 0 })
+  const next = () => core.request({ type: 'next', actions: [] })
+  for (const [tick, previous, phase] of [
+    [1, 0, 'BE'],
+    [3, 1, 'TE'],
+    [6, 3, 'fluid'],
+  ]) {
+    const frame = next()
+    assert.equal(frame.tick, tick)
+    assert.equal(frame.samples.at(-1).previousEvent, previous)
+    assert.ok(frame.samples.at(-1).updates.some((u) => u.phase === phase))
+  }
+  assert.equal(next().eventSearch, 'idle')
+})
 test('a normal pull drains the payload, and two exposed sources can refill it after placement', () => {
   const source = (x, z) => block('water', x, 0, z, { level: '0' })
   for (const [width, due] of [

@@ -1,14 +1,29 @@
+import {
+  grindstone,
+  scaffoldRay,
+  sweepsSnow,
+  traceBlocks,
+  type Box,
+} from './projectile-collision.ts'
+import { exposure } from './impact.ts'
+import { containsWater, crossedSource, powder } from './gravity.ts'
+import { BlastRandom, defaultSeed } from './random.ts'
 import type { MicroLog } from './micro.ts'
 import { conducts, type Cell } from './circuit.ts'
 import { ChunkSchedule } from './placement.ts'
 import { simple, type Part, type Vec, type Item } from './litematic.ts'
 import { validItem } from './transport.ts'
+import { collision, pistonHead } from './collision-shapes.ts'
 import { delta, directions, shift } from './pistons.ts'
 import { elevation, rise, track, railAngles } from './rails.ts'
 import { capacity } from './inspection.ts'
+import { BodyCandidates, MovingShapes, nearSweep } from './movement-index.ts'
+import { applyCurrent, bubbleContact, intersectsWater, waterHeight } from './entity-water.ts'
+import { burned, lavaDepth, touchesLava } from './item-lava.ts'
+import { mechanics, type Mechanics } from './vanilla.ts'
 
 // Multiple cart unloaders can briefly scatter hundreds of separate stacks.
-export const entityLimit = 512
+export const entityLimit = 1024
 // Primed TNT has a bounded lifetime. Reserve separate capacity so a
 // sustained volley cannot starve item ejection or existing minecarts.
 export const primedLimit = 512
@@ -33,7 +48,23 @@ const motionNames: Record<BodyState, string> = {
   outside: '越界',
   portal: '触门',
 }
+export const pearlTrailLimit = 128
+export type PearlFlight = {
+  trail?: Vec[]
+  origin: Vec
+  boosts: number
+  lastBoost?: number
+  beforeBoost?: Vec
+  afterBoost?: Vec
+  hitTick?: number
+  incoming?: Vec
+  exitVelocity?: Vec
+  hitBlock?: Vec
+  hitEntity?: number
+}
 export type BodyUpdate = {
+  pearl?: PearlFlight
+  block?: string
   vehicle?: string
   yaw?: number
   cargo?: Item[]
@@ -48,6 +79,7 @@ export type BodyUpdate = {
   removed?: boolean
 }
 export type BodySpec = {
+  health?: number
   noMerge?: boolean
   cartYaw?: number
   cargo?: Item[]
@@ -61,6 +93,13 @@ export type BodySpec = {
   item?: Item
 }
 type Body = BodySpec & {
+  enteringPortal?: boolean
+  touchedLava?: boolean
+  fireTicks?: number
+  snowPending?: boolean
+  pearl?: PearlFlight
+  wetThrow?: boolean
+  falling?: number
   boat?: boolean
   yaw?: number
   damage?: number
@@ -70,7 +109,7 @@ type Body = BodySpec & {
   carrier?: Item
   ticked?: boolean
   age?: number
-  mergeDue?: boolean
+  escapeRandom?: number | BlastRandom
   railAngles?: [number, number]
   state: BodyState
   radius: number
@@ -80,7 +119,13 @@ type Body = BodySpec & {
   fuse?: number
 }
 export type Cart = Body & { cargo: Item[] }
-type VehicleTarget = { id: string; pos: Vec; boat: boolean; yaw: number; size: number }
+type VehicleTarget = {
+  id: string
+  pos: Vec
+  boat: boolean
+  yaw: number
+  size: number
+}
 function cargoSignal(b: Body) {
   const fill = b.cargo?.reduce((n, it) => n + it.count / capacity(it), 0) ?? 0
   return fill ? 1 + Math.floor((14 * fill) / (b.id === 'hopper_minecart' ? 5 : 27) + 1e-10) : 0
@@ -101,15 +146,10 @@ const maxMomentum = Math.sqrt(Number.MAX_VALUE) / 4
 const momentum = (v: number) => Math.max(-maxMomentum, Math.min(maxMomentum, v))
 const speed = (v: Vec): Vec => [clamp(v[0]), clamp(v[1]), clamp(v[2])]
 const epsilon = 1e-7
-function waterHeight(c?: Cell) {
-  if (!c) return 0
-  if (c.id === 'bubble_column' || c.state.waterlogged === 'true') return 8 / 9
-  if (c.id !== 'water') return 0
-  const n = Number(c.state.level)
-  return (n > 0 && n < 8 ? 8 - n : 8) / 9
-}
-const empty =
-  /^(?:water|lava|bubble_column|air|fire|redstone_wire|redstone_torch|redstone_wall_torch|torch|wall_torch|lever|tripwire|tripwire_hook|short_grass|tall_grass|.*_button|.*_pressure_plate|.*rail|.*_sign|.*_banner)$/
+// Entity.move drops a tiny residual after clipping a larger request.
+// Free motion of the same magnitude is still real movement.
+const discardMove = (requestedSq: number, actualSq: number) =>
+  actualSq <= epsilon && requestedSq - actualSq >= epsilon
 const xy = (a: Vec, b: Vec) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
 
 export function motionEligible(p: Part) {
@@ -160,12 +200,20 @@ export function bodySpecs(parts: Part[]) {
       velocity,
       gravity: !n.NoGravity,
       small: !!n.Small,
-      ...(vehicle.test(id) && Number.isFinite(n.Rotation?.[0]) ? { cartYaw: n.Rotation[0] } : {}),
+      ...(vehicle.test(id) && Number.isFinite(n.Rotation?.[0])
+        ? { cartYaw: n.Rotation[0] }
+        : {}),
       ...(cargo ? { cargo } : {}),
       ...(id === 'hopper_minecart' ? { enabled: Boolean(n.Enabled ?? n.enabled ?? true) } : {}),
       ...(item && validItem(item) ? { item } : {}),
+      ...(item && Number.isFinite(n.Health) ? { health: Number(n.Health) } : {}),
       ...(item &&
-      (n.Owner || n.Thrower || n.owner || n.thrower || n.PickupDelay === 32767 || n.Age === -32768)
+      (n.Owner ||
+        n.Thrower ||
+        n.owner ||
+        n.thrower ||
+        n.PickupDelay === 32767 ||
+        n.Age === -32768)
         ? { noMerge: true }
         : {}),
     })
@@ -173,168 +221,17 @@ export function bodySpecs(parts: Part[]) {
   return bodies
 }
 
-function shape(c: Cell) {
-  const id = c.id,
-    s = c.state
-  if (empty.test(id) || (id.endsWith('_trapdoor') && s.open === 'true')) return
-  if (id.endsWith('_slab') && s.type !== 'double') return s.type === 'top' ? [0.5, 1] : [0, 0.5]
-  if (id.endsWith('_trapdoor')) return s.half === 'top' ? [0.8125, 1] : [0, 0.1875]
-  if (id.endsWith('_carpet')) return [0, 0.0625]
-  if (id === 'scaffolding') return [14 / 16, 1]
-  if (id === 'repeater' || id === 'comparator') return [0, 0.125]
-  if (id === 'daylight_detector') return [0, 0.375]
-  if (id === 'mud' || id === 'soul_sand') return [0, 14 / 16]
-  if (id === 'snow') return [0, Math.max(0, Math.min(1, ((Number(s.layers) || 1) - 1) / 8))]
-  return [0, 1]
-}
-
-type Box = [number, number, number, number, number, number]
-const fenceArms: Record<string, Box> = {
-  north: [0.375, 0, 0, 0.625, 1.5, 0.375],
-  south: [0.375, 0, 0.625, 0.625, 1.5, 1],
-  west: [0, 0, 0.375, 0.375, 1.5, 0.625],
-  east: [0.625, 0, 0.375, 1, 1.5, 0.625],
-}
-const hopperBoxes: Box[] = [
-  [0, 0, 0, 1, 0.625, 1],
-  [0, 0.625, 0, 0.125, 1, 1],
-  [0.875, 0.625, 0, 1, 1, 1],
-  [0.125, 0.625, 0, 0.875, 1, 0.125],
-  [0.125, 0.625, 0.875, 0.875, 1, 1],
-]
-// Hollow from y=4/16 and open between the four feet. The complete rim
-// still blocks movement but the block must not seal a hopper below it.
-const cauldronBoxes: Box[] = [
-  [0, 3 / 16, 0, 1, 4 / 16, 1],
-  [0, 4 / 16, 0, 2 / 16, 1, 1],
-  [14 / 16, 4 / 16, 0, 1, 1, 1],
-  [2 / 16, 4 / 16, 0, 14 / 16, 1, 2 / 16],
-  [2 / 16, 4 / 16, 14 / 16, 14 / 16, 1, 1],
-]
-for (const x of [0, 12])
-  for (const z of [0, 12]) {
-    const edgeX = x === 0 ? 0 : 14,
-      edgeZ = z === 0 ? 0 : 14
-    cauldronBoxes.push(
-      [edgeX / 16, 0, z / 16, (edgeX + 2) / 16, 3 / 16, (z + 4) / 16],
-      [(x === 0 ? 2 : 12) / 16, 0, edgeZ / 16, (x === 0 ? 4 : 14) / 16, 3 / 16, (edgeZ + 2) / 16],
-    )
-  }
-// Stairs have a solid half and one to three quarters in the other half.
-// Left and right are relative to the direction of ascent, even upside down.
-function stairBoxes(c: Cell): Box[] {
-  const top = c.state.half === 'top'
-  const boxes: Box[] = [top ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]]
-  const [dx, , dz] = delta[directions.indexOf(c.state.facing)] ?? delta[3]
-  const corner = c.state.shape ?? 'straight'
-  for (const x of [-1, 1])
-    for (const z of [-1, 1]) {
-      const front = x * dx + z * dz > 0
-      const side = x * dz - z * dx > 0 === corner.endsWith('left')
-      if (
-        corner.startsWith('outer') ? front && side : front || (corner.startsWith('inner') && side)
-      )
-        boxes.push([
-          x > 0 ? 0.5 : 0,
-          top ? 0 : 0.5,
-          z > 0 ? 0.5 : 0,
-          x > 0 ? 1 : 0.5,
-          top ? 0.5 : 1,
-          z > 0 ? 1 : 0.5,
-        ])
-    }
-  return boxes
-}
-// The plate fills only the front quarter. The narrow rod behind it does
-// not seal a hopper under a newly broken box, even during extension.
-function pistonHead(c: Cell): Box[] {
-  const dir = directions.indexOf(c.state.facing)
-  const axis = dir < 2 ? 0 : dir < 4 ? 2 : 1
-  const plate: Box = [0, 0, 0, 1, 1, 1]
-  const rod: Box = [6 / 16, 6 / 16, 6 / 16, 10 / 16, 10 / 16, 10 / 16]
-  const extra = c.state.short === 'true' ? 0 : 4 / 16
-  if (dir & 1) {
-    plate[axis + 3] = rod[axis] = 4 / 16
-    rod[axis + 3] = 1 + extra
-  } else {
-    plate[axis] = rod[axis + 3] = 12 / 16
-    rod[axis] = -extra
-  }
-  return [plate, rod]
-}
-function collision(c: Cell): Box[] {
-  if (c.id === 'soul_fire' || c.id === 'cobweb' || c.id === 'nether_portal') return []
-  if (c.id === 'piston_head') return pistonHead(c)
-  if (c.id === 'honey_block') return [[1 / 16, 0, 1 / 16, 15 / 16, 15 / 16, 15 / 16]]
-  if (c.id === 'cauldron' || c.id.endsWith('_cauldron')) return cauldronBoxes
-  if (c.id.endsWith('_stairs')) return stairBoxes(c)
-  if (c.id.endsWith('glass_pane') || c.id === 'iron_bars') {
-    const { north, south, east, west } = c.state
-    return [
-      [west === 'true' ? 0 : 7 / 16, 0, 7 / 16, east === 'true' ? 1 : 9 / 16, 1, 9 / 16],
-      [7 / 16, 0, north === 'true' ? 0 : 7 / 16, 9 / 16, 1, south === 'true' ? 1 : 9 / 16],
-    ]
-  }
-  if (c.id.endsWith('_wall')) {
-    const boxes: Box[] = []
-    if (c.state.up !== 'false') boxes.push([0.25, 0, 0.25, 0.75, 1.5, 0.75])
-    for (const side of directions.slice(0, 4)) {
-      if (!['low', 'tall'].includes(c.state[side])) continue
-      boxes.push([
-        side === 'west' ? 0 : 5 / 16,
-        0,
-        side === 'north' ? 0 : 5 / 16,
-        side === 'east' ? 1 : 11 / 16,
-        1.5,
-        side === 'south' ? 1 : 11 / 16,
-      ])
-    }
-    return boxes
-  }
-  if (c.id === 'chest' || c.id === 'trapped_chest' || c.id === 'ender_chest') {
-    const [x, , z] = delta[directions.indexOf(c.state.facing)] ?? delta[3]
-    const sign = c.state.type === 'right' ? 1 : c.state.type === 'left' ? -1 : 0
-    const dx = z * sign,
-      dz = -x * sign
-    return [
-      [
-        dx < 0 ? 0 : 1 / 16,
-        0,
-        dz < 0 ? 0 : 1 / 16,
-        dx > 0 ? 1 : 15 / 16,
-        14 / 16,
-        dz > 0 ? 1 : 15 / 16,
-      ],
-    ]
-  }
-  if (c.id.endsWith('_trapdoor') && c.state.open === 'true') {
-    const [dx, , dz] = delta[directions.indexOf(c.state.facing)] ?? delta[3]
-    return [
-      [dx < 0 ? 13 / 16 : 0, 0, dz < 0 ? 13 / 16 : 0, dx > 0 ? 3 / 16 : 1, 1, dz > 0 ? 3 / 16 : 1],
-    ]
-  }
-  if (c.id.endsWith('_fence_gate')) {
-    if (c.state.open === 'true') return []
-    return ['east', 'west'].includes(c.state.facing)
-      ? [[0.375, 0, 0, 0.625, 1.5, 1]]
-      : [[0, 0, 0.375, 1, 1.5, 0.625]]
-  }
-  if (c.id.endsWith('_coral_wall_fan')) return []
-  if (c.id.endsWith('_fence')) {
-    const boxes: Box[] = [[0.375, 0, 0.375, 0.625, 1.5, 0.625]]
-    for (const arm in fenceArms) if (c.state[arm] === 'true') boxes.push(fenceArms[arm])
-    return boxes
-  }
-  if (c.id === 'hopper') return hopperBoxes
-  const span = shape(c)
-  return !span || span[1] <= span[0] ? [] : [[0, span[0], 0, 1, span[1], 1]]
-}
 export class MotionWorld {
   micro?: MicroLog
   private bodies = new Map<number, Body>()
+  private pushCandidates?: BodyCandidates<Body>
+  private movingShapes?: MovingShapes
+  private projectileTargets = new Set<Body>()
+  private nextGenerated = -1
   // Keep just the carts taking part in this tick. Their positions change
   // as each vehicle takes its turn, in insertion order.
   private movingCarts: Body[] = []
+  private cartCandidates?: BodyCandidates<Body>
   private primed = 0
   private dirty = new Set<number>()
   private removed = new Map<number, BodyUpdate>()
@@ -347,6 +244,23 @@ export class MotionWorld {
   private legacyThrow?: LegacyThrow
   private fixedHitMargin: boolean
   private itemVerticalDrag: number
+  private readonly scalePistonPush: boolean
+  private hasSnow = false
+  private hasPortal = false
+  private hasTallShapes = false
+  private hasLava = false
+  private hasWater = false
+  private hasBubbles = false
+  private readonly table: Mechanics
+  private blockAt = (p: Vec) => this.cells[this.at(p)]
+  private tick = 0
+  gravity?: {
+    drag: number
+    land: (source: number, pos: Vec, wet: boolean) => void
+    moving: (index: number) => boolean
+  }
+  tnt?: { random: BlastRandom; drag: number; explode?: (center: Vec) => void }
+  merge?: (index: number, pos: Vec, stack: Item) => void
   private retracting = new Map<number, Box[]>()
   constructor(
     specs: BodySpec[],
@@ -357,7 +271,13 @@ export class MotionWorld {
     legacyThrow?: LegacyThrow,
     fixedHitMargin = false,
     itemVerticalDrag = 0.98,
+    projectileVersion = 0,
+    dataVersion = 0,
+    itemSeed = defaultSeed,
   ) {
+    this.escapeSeed = itemSeed
+    this.table = mechanics(dataVersion)
+    this.scalePistonPush = projectileVersion > 0 && projectileVersion < 4671
     this.itemVerticalDrag = itemVerticalDrag
     this.legacyThrow = legacyThrow
     this.fixedHitMargin = fixedHitMargin
@@ -366,15 +286,25 @@ export class MotionWorld {
     this.offsets = offsets
     this.at = at
     let min = Infinity
-    for (const c of cells) min = Math.min(min, c.pos[1])
+    for (const c of cells) {
+      min = Math.min(min, c.pos[1])
+      if (c.id === 'powder_snow') this.hasSnow = true
+      if (c.id === 'nether_portal') this.hasPortal = true
+      if (c.id.endsWith('_wall') || c.id.endsWith('_fence') || c.id.endsWith('_fence_gate'))
+        this.hasTallShapes = true
+      if (c.id === 'lava' || c.id === 'dispenser') this.hasLava = true
+      if (containsWater(c) || c.id === 'dispenser') this.hasWater = true
+      if (c.id === 'bubble_column') this.hasBubbles = true
+    }
     for (const s of specs.slice(0, entityLimit)) {
       if (s.pos.some((v) => !Number.isFinite(v) || Math.abs(v) > 30000000)) continue
       const cart = vehicle.test(s.id),
         stand = s.id === 'armor_stand',
         scale = s.small ? 0.5 : 1
       min = Math.min(min, s.pos[1])
-      this.bodies.set(s.index, {
+      this.register({
         ...s,
+        ...(s.id === 'ender_pearl' ? { pearl: { origin: [...s.pos] as Vec, boosts: 0 } } : {}),
         ...(s.cargo ? { cargo: s.cargo.slice() } : {}),
         pos: [...s.pos],
         velocity: speed(s.velocity),
@@ -388,12 +318,51 @@ export class MotionWorld {
       if (initialRail) this.bodies.get(s.index)!.railAngles = railAngles(initialRail)
       this.dirty.add(s.index)
     }
-    this.floor = min - 4
+    this.floor = Number.isFinite(min) ? min - 4 : -4
+  }
+  private register(b: Body) {
+    // ItemEntity keeps its own random sequence. Allocate an RNG only if
+    // this particular item actually needs to escape a solid shape.
+    if (b.item) b.escapeRandom = this.escapeSeed = (this.escapeSeed + 0x9e3779b9) >>> 0
+    this.bodies.set(b.index, b)
+    if (b.cart || b.boat || b.id === 'armor_stand') this.projectileTargets.add(b)
+    this.pushCandidates?.add(b)
+  }
+  private nextSlot() {
+    let index = this.nextGenerated
+    while (this.bodies.has(index)) index--
+    this.nextGenerated = index - 1
+    this.removed.delete(index)
+    this.dirty.add(index)
+    return index
+  }
+  throwPearl({ pos, velocity, seed }: { pos: Vec; velocity: Vec; seed: number }) {
+    if (this.freeSlots() <= 0) throw RangeError('实体容量不足，无法投珠')
+    const index = this.nextSlot()
+    const b: Body = {
+      id: 'ender_pearl',
+      index,
+      pos,
+      velocity,
+      gravity: true,
+      small: false,
+      cart: false,
+      projectile: true,
+      state: 'air',
+      radius: 0.125,
+      height: 0.25,
+      pearl: { origin: [...pos], boosts: 0 },
+    }
+    this.register(b)
+    this.micro?.entity(b, '玩家投掷末影珍珠 · 种子 ' + seed)
+    return index
   }
   launch(index: number, v: Vec) {
     const b = this.bodies.get(index)
     if (!b || b.state === 'portal') return
     b.velocity = speed(v)
+    if (b.state === 'hit' || b.state === 'outside') b.snowPending = false
+    if (b.pearl) b.pearl = { origin: [...b.pos], boosts: 0 }
     this.micro?.entity(b, '设置速度 ' + v.join(', '))
     if (b.projectile) b.age = 0
     b.state = 'air'
@@ -422,10 +391,14 @@ export class MotionWorld {
     } else {
       pos[1] = p[1]
       if (track(front)) pos[1] += rise(front) !== undefined ? 0.6 : 0.1
-      else if (!front && track(below)) pos[1] += d !== 5 && rise(below) !== undefined ? -0.4 : -0.9
+      else if (!front && track(below))
+        pos[1] += d !== 5 && rise(below) !== undefined ? -0.4 : -0.9
       else return
     }
     return { id, pos, boat, yaw, size }
+  }
+  get active() {
+    return this.bodies.size > 0
   }
   freeSlots() {
     return entityLimit - this.bodies.size + this.primed
@@ -442,17 +415,18 @@ export class MotionWorld {
       state: b.state,
       pos: [...b.pos] as Vec,
       velocity: [...b.velocity] as Vec,
+      ...(b.pearl ? { pearl: structuredClone(b.pearl) } : {}),
       ...(b.item ? { item: stack(b.item) } : {}),
       ...(b.cargo ? { cargo: b.cargo.map(stack) } : {}),
       ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+      ...(b.falling !== undefined ? { block: this.cells[b.falling].id } : {}),
       ...(b.fuse !== undefined ? { fuse: b.fuse } : {}),
     }))
   }
   deploy({ id, pos, boat, yaw, size }: VehicleTarget, cargo: Item[], carrier: Item) {
     if (this.freeSlots() <= 0) return false
-    let index = -1
-    while (this.bodies.has(index)) index--
-    this.bodies.set(index, {
+    const index = this.nextSlot()
+    this.register({
       index,
       id,
       pos,
@@ -470,27 +444,34 @@ export class MotionWorld {
       ...(size ? { cargo } : {}),
       ...(id === 'hopper_minecart' ? { enabled: true } : {}),
     })
-    this.removed.delete(index)
-    this.dirty.add(index)
     return true
   }
-  prime([x, y, z]: Vec) {
-    // A repeatable initial kick keeps reset/replay deterministic.
-    const angle = (x * 31 + y * 17 + z) * 2.39996
+  prime([x, y, z]: Vec, chain = false) {
+    if (this.primed >= primedLimit) return false
+    const rng = this.tnt?.random
+    const angle = rng
+      ? rng.double() * Math.fround(Math.PI * 2)
+      : (x * 31 + y * 17 + z) * 2.39996
     return this.create(
       [x + 0.5, y, z + 0.5],
-      [-0.02 * Math.sin(angle), 0.2, -0.02 * Math.cos(angle)],
+      [-0.02 * Math.sin(angle), rng ? Math.fround(0.2) : 0.2, -0.02 * Math.cos(angle)],
+      undefined,
+      chain && rng ? 10 + rng.int(20) : 80,
     )
   }
-  private create(pos: Vec, velocity: Vec, item?: Item) {
-    if (item ? this.freeSlots() <= 0 : this.primed >= primedLimit) return false
-    if (!item) this.primed++
-    let index = -1
-    while (this.bodies.has(index)) index--
-    this.bodies.set(index, {
+  fall(source: number) {
+    const [x, y, z] = this.cells[source].pos
+    return this.create([x + 0.5, y, z + 0.5], [0, 0, 0], undefined, 0, source)
+  }
+  private create(pos: Vec, velocity: Vec, item?: Item, fuse = 80, falling?: number) {
+    const primed = !item && falling === undefined
+    if (primed ? this.primed >= primedLimit : this.freeSlots() <= 0) return false
+    if (primed) this.primed++
+    const index = this.nextSlot()
+    this.register({
       index,
-      id: item ? 'item' : 'tnt',
-      ...(item ? { item } : { fuse: 80 }),
+      id: item ? 'item' : primed ? 'tnt' : 'falling_block',
+      ...(item ? { item } : primed ? { fuse } : { falling }),
       pos,
       velocity,
       gravity: true,
@@ -498,11 +479,9 @@ export class MotionWorld {
       cart: false,
       projectile: false,
       state: 'air',
-      radius: item ? 0.125 : 0.49,
-      height: item ? 0.25 : 0.98,
+      radius: item ? 0.125 : this.tnt || !primed ? Math.fround(0.49) : 0.49,
+      height: item ? 0.25 : this.tnt || !primed ? Math.fround(0.98) : 0.98,
     })
-    this.removed.delete(index)
-    this.dirty.add(index)
     return true
   }
   *drops(): Generator<Body> {
@@ -570,6 +549,10 @@ export class MotionWorld {
       })
       if (b.fuse !== undefined) this.primed--
       this.bodies.delete(index)
+      this.projectileTargets.delete(b)
+      this.pushCandidates = undefined
+      // Keep the same slot choices on replay, including out-of-order removals.
+      if (index < 0) this.nextGenerated = Math.max(this.nextGenerated, index)
     }
     this.dirty.add(index)
   }
@@ -586,27 +569,32 @@ export class MotionWorld {
     const sign = delta[d][axis]
     const foot: Box = [0, 0, 0, 1, 1, 1]
     foot[axis + (sign > 0 ? 3 : 0)] -= sign * 0.25
-    const parts = pistonHead({ ...h, state: { ...h.state, short: String(progress >= 0.5) } })
+    const parts = pistonHead({
+      ...h,
+      state: { ...h.state, short: String(progress >= 0.5) },
+    })
     for (const box of parts) {
       box[axis] += sign * (1 - progress)
       box[axis + 3] += sign * (1 - progress)
     }
     this.retracting.set(base, [foot, ...parts])
   }
-  // Most active pistons in a sorter are far from its carts. Restrict the
-  // extra layer of block checks to entities near a displaced shape. Large
-  // assemblies use the conservative scan instead of a long per-body walk.
-  private nearMoving(x: number, y: number, z: number) {
+  private nearMoving(first: number[], last: number[]) {
     const n = this.offsets.size + this.retracting.size
     if (!n) return false
+    if (this.movingShapes) return this.movingShapes.overlaps(first, last)
+    // Geometry can change between individual piston pushes. Only reuse the
+    // spatial index in the entity phase and keep half-steps conservative.
     if (n > 24) return true
-    const close = (i: number) => {
-      const pos = this.cells[i].pos
-      return Math.abs(pos[0] - x) <= 4 && Math.abs(pos[1] - y) <= 4 && Math.abs(pos[2] - z) <= 4
-    }
-    for (const i of this.offsets.keys()) if (close(i)) return true
-    for (const i of this.retracting.keys()) if (close(i)) return true
+    for (const i of this.offsets.keys())
+      if (nearSweep(this.cells[i].pos, first, last)) return true
+    for (const i of this.retracting.keys())
+      if (nearSweep(this.cells[i].pos, first, last)) return true
     return false
+  }
+  private cartsNear(pos: Vec, step = 0) {
+    if (!this.cartCandidates || Math.abs(step) > 0.5) return this.movingCarts
+    return this.cartCandidates.near(pos) ?? []
   }
   private clip(b: Body, axis: number, amount: number, ignore?: Set<number>, base?: number) {
     if (!amount) return ''
@@ -614,19 +602,24 @@ export class MotionWorld {
       r = b.radius
     const lo = [x - r, y, z - r],
       hi = [x + r, y + b.height, z + r]
-    const first = lo.map((v, k) => Math.floor(v + (k === axis ? Math.min(0, amount) : 0) + epsilon))
-    const last = hi.map((v, k) => Math.floor(v + (k === axis ? Math.max(0, amount) : 0) - epsilon))
+    const first = [0, 0, 0],
+      last = [0, 0, 0]
+    for (let k = 0; k < 3; k++) {
+      first[k] = Math.floor(lo[k] + (k === axis && amount < 0 ? amount : 0) + epsilon)
+      last[k] = Math.floor(hi[k] + (k === axis && amount > 0 ? amount : 0) - epsilon)
+    }
     let distance = amount,
       hit = ''
     if (b.cart)
-      for (const other of this.movingCarts) {
+      for (const other of this.cartsNear(b.pos, amount)) {
         if (other === b || other.state === 'outside') continue
         const reach = r + other.radius
         if (
           (axis !== 0 && Math.abs(other.pos[0] - x) >= reach - epsilon) ||
           (axis !== 2 && Math.abs(other.pos[2] - z) >= reach - epsilon) ||
           (axis !== 1 &&
-            (y + b.height <= other.pos[1] + epsilon || y >= other.pos[1] + other.height - epsilon))
+            (y + b.height <= other.pos[1] + epsilon ||
+              y >= other.pos[1] + other.height - epsilon))
         )
           continue
         const delta = other.pos[axis] - b.pos[axis]
@@ -641,15 +634,18 @@ export class MotionWorld {
       }
     // A moving piston is indexed at its destination while its collision
     // shape can still be a full block away during the entity phase.
-    const margin = this.nearMoving(x, y, z) ? 1 : 0
+    const margin = this.nearMoving(first, last) ? 1 : 0
+    const bottom = first[1] - (this.hasTallShapes || margin ? 1 : 0) - margin
+    const u = (axis + 1) % 3,
+      v = (axis + 2) % 3
     for (let a = first[0] - margin; a <= last[0] + margin; a++)
-      for (let h = first[1] - 1 - margin; h <= last[1] + margin; h++)
+      for (let h = bottom; h <= last[1] + margin; h++)
         for (let c = first[2] - margin; c <= last[2] + margin; c++) {
           const cell: Vec = [a, h, c],
             i = this.at(cell)
           if (i < 0 || ignore?.has(i)) continue
-          const offset = this.offsets.get(i)
-          const retreat = this.retracting.get(i)
+          const offset = margin ? this.offsets.get(i) : undefined
+          const retreat = margin ? this.retracting.get(i) : undefined
           if (
             !offset &&
             !retreat &&
@@ -657,6 +653,7 @@ export class MotionWorld {
           )
             continue
           const block = this.cells[i]
+          if (block.id === 'powder_snow' && throwable.test(b.id)) continue
           if (block.id === 'scaffolding' && (axis !== 1 || amount > 0 || y < h + 1 - epsilon))
             continue
           if (
@@ -670,24 +667,38 @@ export class MotionWorld {
             continue
           if (offset) for (let k = 0; k < 3; k++) cell[k] += offset[k]
           // During the head's own push only the shortened base can block it.
-          for (const box of retreat && i === base ? [retreat[0]] : (retreat ?? collision(block))) {
+          const boxes = retreat
+            ? i === base
+              ? [retreat[0]]
+              : retreat
+            : block.id === 'grindstone'
+              ? grindstone(block, axis)
+              : collision(block)
+          for (const box of boxes) {
             if (
-              cell.some(
-                (base, k) =>
-                  k !== axis &&
-                  (hi[k] <= base + box[k] + epsilon || lo[k] >= base + box[k + 3] - epsilon),
-              )
+              hi[u] <= cell[u] + box[u] + epsilon ||
+              lo[u] >= cell[u] + box[u + 3] - epsilon ||
+              hi[v] <= cell[v] + box[v] + epsilon ||
+              lo[v] >= cell[v] + box[v + 3] - epsilon
             )
               continue
             const gap =
-              amount > 0 ? cell[axis] + box[axis] - hi[axis] : cell[axis] + box[axis + 3] - lo[axis]
-            if (amount > 0 ? gap >= -epsilon && gap < distance : gap <= epsilon && gap > distance) {
+              amount > 0
+                ? cell[axis] + box[axis] - hi[axis]
+                : cell[axis] + box[axis + 3] - lo[axis]
+            if (
+              amount > 0 ? gap >= -epsilon && gap < distance : gap <= epsilon && gap > distance
+            ) {
               distance = gap
               hit = block.id
             }
           }
         }
     b.pos[axis] += distance
+    // Horizontal contact uses Mth.equal, while vertical contact compares
+    // the exact distances. The position gets clipped in either case.
+    if (hit && axis !== 1 && !b.projectile && Math.abs(amount - distance) < Math.fround(1e-5))
+      return ''
     return hit
   }
   // Entity.limitPistonMovement bounds cumulative requested displacement
@@ -708,9 +719,12 @@ export class MotionWorld {
     // stationary foot is not swept, but still participates in clipping.
     const retreat = this.retracting.get(index)
     const p = retreat ? c.pos : shift(c.pos, direction, first ? -1 : -0.5)
+    if (this.bodies.size >= 8) this.pushCandidates ??= new BodyCandidates(this.bodies.values())
+    const candidates = this.pushCandidates ? this.pushCandidates.near(p) : this.bodies.values()
+    if (!candidates) return
     const boxes = retreat ? retreat.slice(1) : collision(c)
     if (!boxes.length) return
-    for (const b of this.bodies.values()) {
+    for (const b of candidates) {
       if (b.state === 'hit' || b.state === 'outside' || b.state === 'portal') continue
       const r = b.radius,
         [x, y, z] = b.pos
@@ -763,9 +777,19 @@ export class MotionWorld {
       const displace = (request: number) => {
         const prior = used[axis]
         used[axis] = Math.max(-0.51, Math.min(0.51, prior + request))
-        const distance = used[axis] - prior
+        let distance = used[axis] - prior
         if (Math.abs(distance) <= 1e-5) return ''
+        // Entity.move consumes the multiplier after the piston displacement
+        // limit. Old cores also scale this push. Both clear all velocity.
+        if (b.snowPending) {
+          b.snowPending = false
+          if (this.scalePistonPush) distance *= axis === 1 ? 1.5 : Math.fround(0.9)
+          b.velocity.fill(0)
+          this.micro?.entity(b, '细雪 · 活塞推移清除速度', c.pos)
+        }
+        const start = b.pos[axis]
         const stop = this.clip(b, axis, distance, ignore, retreat ? index : undefined)
+        if (discardMove(distance * distance, (b.pos[axis] - start) ** 2)) b.pos[axis] = start
         if (stop) b.velocity[axis] = 0
         return stop
       }
@@ -780,6 +804,8 @@ export class MotionWorld {
           displace(-sign * (Math.min(depth + 0.01, 0.5) + 0.01))
       }
       const moved = b.pos[axis] - before
+      if (this.pushCandidates && !this.pushCandidates.coversMove(b, moved))
+        this.pushCandidates = undefined
       if (Math.abs(moved) > epsilon) b.state = 'air'
       if (this.micro)
         this.micro.entity(
@@ -807,37 +833,16 @@ export class MotionWorld {
     const c = this.cells[this.at(pos)]
     return track(c) ? c : undefined
   }
-  private wetCart(b: Body) {
-    const [x, y, z] = b.pos,
-      r = b.radius - 0.001
-    for (let a = Math.floor(x - r); a < x + r; a++)
-      for (let h = Math.floor(y + 0.001); h < y + b.height - 0.001; h++)
-        for (let c = Math.floor(z - r); c < z + r; c++) {
-          const depth = waterHeight(this.cells[this.at([a, h, c])])
-          if (depth && h + depth > y + 0.001) return true
-        }
-    return false
+  private intersectsWater(b: Body) {
+    return this.hasWater && intersectsWater(b, this.blockAt)
   }
   private bubbleContact(b: Body) {
-    const [x, y, z] = b.pos,
-      r = b.radius - 0.001
-    for (let a = Math.floor(x - r); a < x + r; a++)
-      for (let h = Math.floor(y + 0.001); h < y + b.height - 0.001; h++)
-        for (let c = Math.floor(z - r); c < z + r; c++) {
-          const p: Vec = [a, h, c],
-            cell = this.cells[this.at(p)]
-          if (cell?.id !== 'bubble_column') continue
-          const top = this.at(shift(p, 4)) < 0
-          b.velocity[1] =
-            cell.state.drag === 'true'
-              ? Math.max(top ? -0.9 : -0.3, b.velocity[1] - 0.03)
-              : Math.min(top ? 1.8 : 0.7, b.velocity[1] + (top ? 0.1 : 0.06))
-        }
+    if (this.hasBubbles) bubbleContact(b, this.blockAt)
   }
   // Default (non-experimental) minecart physics projects onto the chord
   // joining the two exits before movement. A curve changes heading on exit.
   private ride(b: Body, c: Cell) {
-    const wet = this.wetCart(b)
+    const wet = this.intersectsWater(b)
     const [a, d] = track(c)!,
       p = b.pos,
       v = b.velocity
@@ -873,7 +878,8 @@ export class MotionWorld {
     // Java limits each axis of the displacement separately. Powered rails
     // can accumulate more momentum than is used during a single tick.
     const limit = wet ? 0.2 : 0.4
-    const travel = (axis: number) => Math.max(-limit, Math.min(limit, (sign * axis * speed) / len))
+    const travel = (axis: number) =>
+      Math.max(-limit, Math.min(limit, (sign * axis * speed) / len))
     const support = slope === undefined ? undefined : shift(c.pos, slope)
     const ignore =
       support && track(this.cells[this.at(shift(support, 4))])
@@ -928,53 +934,19 @@ export class MotionWorld {
     b.railAngles = railAngles(next ?? c)
     b.state = 'rail'
   }
-  // Sample the saved fluid field over the item bounding box. Normalize each
-  // local gradient before combining it, including drops into a lower channel.
   private current(b: Body) {
-    const [x, y, z] = b.pos
-    let fx = 0,
-      fz = 0,
-      depth = 0
-    for (let i = Math.floor(x - 0.124); i <= Math.floor(x + 0.124); i++)
-      for (let j = Math.floor(z - 0.124); j <= Math.floor(z + 0.124); j++)
-        for (let k = Math.floor(y + 0.001); k <= Math.floor(y + 0.249); k++) {
-          const pos: Vec = [i, k, j],
-            c = this.cells[this.at(pos)]
-          const h = waterHeight(c)
-          if (!h || k + h <= y + 0.001) continue
-          depth = Math.max(depth, k + h - y)
-          let vx = 0,
-            vz = 0
-          for (let d = 0; d < 4; d++) {
-            const q = shift(pos, d),
-              n = this.cells[this.at(q)]
-            const other = waterHeight(n)
-            let diff = 0
-            if (other) diff = h - other
-            else if (!n || !shape(n)) {
-              const lower = waterHeight(this.cells[this.at(shift(q, 5))])
-              if (lower) diff = h + 8 / 9 - lower
-            }
-            vx += delta[d][0] * diff
-            vz += delta[d][2] * diff
-          }
-          const mag = Math.hypot(vx, vz)
-          if (mag > 1e-8) {
-            fx += vx / mag
-            fz += vz / mag
-          }
-        }
-    const norm = Math.hypot(fx, fz)
-    if (norm > 1e-8) {
-      b.velocity[0] = clamp(b.velocity[0] + (0.014 * fx) / norm)
-      b.velocity[2] = clamp(b.velocity[2] + (0.014 * fz) / norm)
+    if (!this.hasWater) return 0
+    const depth = applyCurrent(b, this.blockAt, this.table.version)
+    if (depth && b.item) {
+      b.velocity[0] = clamp(b.velocity[0])
+      b.velocity[2] = clamp(b.velocity[2])
     }
     return depth
   }
   // A drop may begin inside a collision shape (e.g. a cart broken under
   // a waterlogged chest). Java pushes it towards a nearby open face and
   // ignores clipping for this move only. Use a reproducible random impulse.
-  private escapeSeed = 0x4d4953
+  private escapeSeed: number
   private escape(b: Body) {
     const [x, y, z] = b.pos
     const lo = [x - 0.125, y, z - 0.125],
@@ -989,7 +961,8 @@ export class MotionWorld {
           for (const box of collision(this.cells[i])) {
             if (
               p.every(
-                (base, k) => hi[k] > base + box[k] + epsilon && lo[k] < base + box[k + 3] - epsilon,
+                (base, k) =>
+                  hi[k] > base + box[k] + epsilon && lo[k] < base + box[k + 3] - epsilon,
               )
             ) {
               inside = true
@@ -1002,7 +975,8 @@ export class MotionWorld {
       p = center.map(Math.floor) as Vec
     let best = Infinity,
       dir = 4
-    for (const d of [4, 3, 2, 1, 0]) {
+    // Entity.moveTowardsClosestSpace breaks ties north, south, west, east, up.
+    for (const d of [3, 2, 1, 0, 4]) {
       const axis = d < 2 ? 0 : d < 4 ? 2 : 1
       const distance = delta[d][axis] < 0 ? center[axis] - p[axis] : 1 - center[axis] + p[axis]
       if (distance >= best) continue
@@ -1012,49 +986,34 @@ export class MotionWorld {
       dir = d
       best = distance
     }
-    this.escapeSeed = (Math.imul(this.escapeSeed, 1664525) + 1013904223) >>> 0
-    const impulse = 0.1 + (0.2 * this.escapeSeed) / 4294967296
+    if (typeof b.escapeRandom !== 'object')
+      b.escapeRandom = new BlastRandom(b.escapeRandom ?? defaultSeed)
+    const f = Math.fround
+    const impulse = f(f(0.1) + f(f(0.2) * b.escapeRandom.float()))
     for (let a = 0; a < 3; a++) {
       b.velocity[a] = delta[dir][a] ? impulse * delta[dir][a] : b.velocity[a] * 0.75
       b.pos[a] += b.velocity[a]
     }
     return true
   }
+  private rayShape(i: number, y: number, cache?: Map<number, Box[]>) {
+    const c = this.cells[i]
+    // ClipContext uses the target's feet, even for a sample ray starting
+    // higher up its body. Only cache shapes independent of that context.
+    if (c.id === 'scaffolding') return scaffoldRay(c, y)
+    const saved = cache?.get(i)
+    if (saved) return saved
+    const boxes = this.retracting.get(i) ?? collision(c, true)
+    cache?.set(i, boxes)
+    return boxes
+  }
   // Trace the thrown item's position along the whole segment. Expanding the
   // block by the body's radius makes glancing impacts happen a tick early.
   private throwSegment(body: Body) {
     const { pos, velocity: v } = body
-    const lo = pos.map((x, i) => Math.floor(x + Math.min(0, v[i])))
-    const hi = pos.map((x, i) => Math.floor(x + Math.max(0, v[i])))
-    const margin = this.offsets.size || this.retracting.size ? 1 : 0
-    let nearest = Infinity
-    for (let x = lo[0] - margin; x <= hi[0] + margin; x++)
-      for (let y = lo[1] - 1 - margin; y <= hi[1] + margin; y++)
-        for (let z = lo[2] - margin; z <= hi[2] + margin; z++) {
-          const base: Vec = [x, y, z],
-            index = this.at(base)
-          if (index < 0) continue
-          const offset = this.offsets.get(index)
-          for (const box of this.retracting.get(index) ?? collision(this.cells[index])) {
-            let enter = 0,
-              exit = 1
-            for (let k = 0; k < 3; k++) {
-              const relative = base[k] + (offset?.[k] ?? 0) - pos[k]
-              const a = relative + box[k],
-                b = relative + box[k + 3]
-              if (!v[k]) {
-                if (a > 0 || b < 0) {
-                  exit = -1
-                  break
-                }
-              } else {
-                enter = Math.max(enter, (v[k] > 0 ? a : b) / v[k])
-                exit = Math.min(exit, (v[k] > 0 ? b : a) / v[k])
-              }
-            }
-            if (enter < exit) nearest = Math.min(nearest, enter)
-          }
-        }
+    const block = traceBlocks(pos, v, this.at, this.offsets, (i) => this.rayShape(i, pos[1]))
+    let nearest = block?.t ?? Infinity
+    const hitBlock = block?.cell
     // ThrowableProjectile uses a ray, clipped to the first block hit. In
     // 26.4 the entity hitbox margin grows with flight time (ProjectileUtil).
     // Only targets with known hitboxes and no simulated riding links qualify.
@@ -1065,13 +1024,8 @@ export class MotionWorld {
         : Math.min(0.3, Math.max(0, (body.age - 2) / 20)),
     )
     let hitBody: Body | undefined
-    for (const target of this.bodies.values()) {
-      if (
-        !(target.id === 'armor_stand' || target.cart || target.boat) ||
-        target.state === 'outside' ||
-        target.state === 'portal'
-      )
-        continue
+    for (const target of this.projectileTargets) {
+      if (target.state === 'outside' || target.state === 'portal') continue
       let enter = 0,
         exit = Math.min(1, nearest)
       for (let k = 0; k < 3; k++) {
@@ -1093,11 +1047,152 @@ export class MotionWorld {
         hitBody = target
       }
     }
+    // Projectile flight uses setPos. The multiplier persists after leaving
+    // snow until a move (e.g. a piston push) consumes it.
+    if (this.hasSnow && !this.legacyThrow && nearest === Infinity && !body.snowPending)
+      body.snowPending = sweepsSnow(pos, v, (p) => this.cells[this.at(p)]?.id === 'powder_snow')
     for (let i = 0; i < 3; i++) pos[i] += v[i] * Math.min(1, nearest)
-    if (hitBody) this.micro?.entity(body, '命中 ' + hitBody.id + ' #' + hitBody.index, hitBody.pos)
+    const trail = body.pearl?.trail
+    if (trail) {
+      if (trail.length >= pearlTrailLimit) trail.shift()
+      trail.push([...pos])
+    }
+    if (body.pearl && nearest !== Infinity) {
+      body.pearl.hitTick = this.tick
+      if (hitBody) body.pearl.hitEntity = hitBody.index
+      else body.pearl.hitBlock = hitBlock
+    }
+    if (hitBody)
+      this.micro?.entity(body, '命中 ' + hitBody.id + ' #' + hitBody.index, hitBody.pos)
     return nearest !== Infinity
   }
-  private advance(b: Body) {
+  // Compute all exposure against the pre-blast terrain. The source has
+  // already been removed. Chain charges and fresh drops do not exist yet.
+  impact(center: Vec) {
+    let pushed = 0,
+      lost = 0
+    const shapes = new Map<number, Box[]>()
+    // A cannon often stacks many charges at exactly the same point. Share
+    // their exposure only during this explosion, before terrain changes.
+    let last: Body | undefined
+    let visible = 0
+    for (const b of this.bodies.values()) {
+      // A projectile retained at its contact point is only a viewer marker.
+      if (b.state === 'hit' && b.projectile) continue
+      if (b.state === 'outside' || b.state === 'portal' || !this.chunks.entities(b.pos))
+        continue
+      const dx = b.pos[0] - center[0],
+        dy = b.pos[1] - center[1],
+        dz = b.pos[2] - center[2]
+      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      if (distance > 8) continue
+      if (
+        !last ||
+        last.height !== b.height ||
+        last.radius !== b.radius ||
+        last.pos[0] !== b.pos[0] ||
+        last.pos[1] !== b.pos[1] ||
+        last.pos[2] !== b.pos[2]
+      ) {
+        visible = exposure(center, b.pos, b.radius, b.height, this.at, this.offsets, (i) =>
+          this.rayShape(i, b.pos[1], shapes),
+        )
+        last = b
+      }
+      const amount = (1 - distance / 8) * visible
+      if (b.item && b.item.id !== 'minecraft:nether_star') {
+        const damage = Math.fround((amount * amount + amount) * 28 + 1)
+        b.health = Math.trunc((b.health ?? 5) - damage)
+        if (b.health <= 0) {
+          this.micro?.entity(b, '爆炸摧毁掉落物', center)
+          this.replace(b.index)
+          lost++
+          continue
+        }
+      }
+      const y =
+        dy + (b.fuse !== undefined ? 0 : Math.fround(Math.fround(0.85) * Math.fround(b.height)))
+      const norm = Math.sqrt(dx * dx + y * y + dz * dz)
+      if (norm < 1e-4 || !amount) continue
+      // Keep the velocity on both sides of the latest tick's impulses.
+      // The previous tick's final reading predates this tick's drag and gravity.
+      if (b.pearl && b.pearl.lastBoost !== this.tick) b.pearl.beforeBoost = [...b.velocity]
+      b.velocity[0] += (dx / norm) * amount
+      b.velocity[1] += (y / norm) * amount
+      b.velocity[2] += (dz / norm) * amount
+      if (b.pearl) {
+        if (!b.pearl.boosts) {
+          b.pearl.origin = [...b.pos]
+          b.pearl.trail = [b.pearl.origin]
+        }
+        b.pearl.boosts++
+        b.pearl.lastBoost = this.tick
+        b.pearl.afterBoost = [...b.velocity]
+      }
+      this.micro?.entity(b, '爆炸冲击', center)
+      this.dirty.add(b.index)
+      pushed++
+    }
+    return { pushed, lost }
+  }
+  // TNT resolves the vertical sweep first and the longer horizontal axis
+  // next. A tiny clipped displacement keeps decaying without moving the box.
+  private advanceHeavy(b: Body, drag: number) {
+    const v = b.velocity,
+      before: Vec = [...b.pos]
+    v[1] -= 0.04
+    const requested = v[0] ** 2 + v[1] ** 2 + v[2] ** 2
+    const falling = v[1] < 0
+    const floor = this.clip(b, 1, v[1])
+    if (floor) v[1] = floor === 'slime_block' && falling ? -v[1] * 0.8 : 0
+    const first = Math.abs(v[0]) < Math.abs(v[2]) ? 2 : 0
+    for (const axis of [first, first ^ 2]) if (this.clip(b, axis, v[axis])) v[axis] = 0
+    const actual =
+      (b.pos[0] - before[0]) ** 2 + (b.pos[1] - before[1]) ** 2 + (b.pos[2] - before[2]) ** 2
+    if (discardMove(requested, actual)) b.pos = before
+    for (let i = 0; i < 3; i++) v[i] *= drag
+    if (floor && falling && b.falling === undefined) {
+      v[0] *= 0.7
+      v[1] *= -0.5
+      v[2] *= 0.7
+    }
+    const id = this.cells[this.at(b.pos.map(Math.floor) as Vec)]?.id
+    b.state =
+      id === 'water' || id === 'bubble_column' ? 'water' : floor && falling ? 'ground' : 'air'
+    return !!floor && falling
+  }
+  private advanceFalling(b: Body, before: Vec) {
+    const source = b.falling!,
+      gravity = this.gravity!
+    const landed = this.advanceHeavy(b, gravity.drag)
+    let pos = b.pos.map(Math.floor) as Vec
+    let wet = false
+    if (powder(this.cells[source].id)) {
+      const [x, y, z] = b.velocity
+      // Java checks speed > 1 before drag. advanceHeavy already applied it.
+      if (x * x + y * y + z * z > gravity.drag * gravity.drag)
+        pos =
+          crossedSource(before, b.pos, this.cells, this.at, this.offsets, (i) =>
+            this.rayShape(i, before[1]),
+          ) ?? pos
+      wet = containsWater(this.cells[this.at(pos)])
+    }
+    if ((landed || wet) && !gravity.moving(this.at(pos))) {
+      this.micro?.entity(b, '下落方块着地', before)
+      this.replace(b.index)
+      gravity.land(source, pos, wet)
+      return true
+    }
+    b.age = (b.age ?? 0) + 1
+    if (b.pos[1] < this.floor || b.age > 600) b.state = 'outside'
+    return false
+  }
+  private advance(b: Body, onPlate?: (i: number) => void) {
+    if (this.tnt && b.fuse !== undefined) {
+      this.advanceHeavy(b, this.tnt.drag)
+      if (b.fuse > 1 && this.current(b)) b.state = 'water'
+      return
+    }
     const [x, y, z] = b.pos
     const c = this.cells[this.at([Math.floor(x), Math.floor(y + 0.001), Math.floor(z)])],
       v = b.velocity
@@ -1115,30 +1210,37 @@ export class MotionWorld {
     const wasGrounded = b.state === 'ground'
     if (stand) for (const a of [0, 1, 2]) if (Math.abs(v[a]) < 0.003) v[a] = 0
     const depth = item ? this.current(b) : 0
+    const lava = item && this.hasLava ? lavaDepth(b.pos, this.blockAt) : 0
     const water = item
       ? depth > 0
       : b.cart
-        ? this.wetCart(b)
+        ? this.intersectsWater(b)
         : c?.id === 'water' || c?.id === 'bubble_column'
     const thrown = b.projectile && throwable.test(b.id)
-    const throwDrag = Math.fround(water ? 0.8 : 0.99)
+    const modernThrow = thrown && !this.legacyThrow
+    // Java samples water after the sweep for the following tick. A newly
+    // created pearl already in water still starts with air drag.
+    const throwDrag = Math.fround((modernThrow ? b.wetThrow : water) ? 0.8 : 0.99)
     if (b.boat && waterHeight(c)) {
       // Unoccupied hulls float near the local surface. No passenger input.
       const surface = Math.floor(y + 0.001) + waterHeight(c)
       v[1] = Math.min(0.2, (surface - 0.1 - y) * 0.25 + v[1] * 0.5)
+    } else if (modernThrow) {
+      if (b.wetThrow === undefined) this.bubbleContact(b)
     } else if (!item && !b.cart && c?.id === 'bubble_column') {
       v[1] = c.state.drag === 'true' ? Math.max(-0.3, v[1] - 0.03) : Math.min(0.7, v[1] + 0.06)
-    } else if (item && depth > Math.fround(0.1)) {
-      v[0] *= Math.fround(0.99)
-      v[2] *= Math.fround(0.99)
+    } else if (item && Math.max(depth, lava) > Math.fround(0.1)) {
+      const drag = Math.fround(depth > Math.fround(0.1) ? 0.99 : 0.95)
+      v[0] *= drag
+      v[2] *= drag
       if (v[1] < Math.fround(0.06)) v[1] += Math.fround(0.0005)
     } else if (!b.projectile && !stand && b.gravity)
       v[1] = Math.max(-4, v[1] - (b.cart && water ? 0.005 : 0.04))
     // Thrown items apply gravity and drag before their sweep in Java 26.4.
     // Arrows and tridents update their velocity after moving.
-    if (thrown && !this.legacyThrow) {
+    if (modernThrow) {
       if (b.gravity) v[1] -= 0.03
-      for (let i = 0; i < 3; i++) v[i] = clamp(v[i] * throwDrag)
+      for (let i = 0; i < 3; i++) v[i] *= throwDrag
     }
     if (item) {
       const horizontal = v[0] * v[0] + v[2] * v[2]
@@ -1167,6 +1269,12 @@ export class MotionWorld {
     }
     const horizontal = v[0] * v[0] + v[2] * v[2]
     if (thrown && this.throwSegment(b)) {
+      // Modern ThrowableProjectile applies block effects at the clipped
+      // endpoint before onHit removes it. The retained marker has no weight.
+      if (modernThrow) this.bubbleContact(b)
+      if (b.pearl) b.pearl.incoming = [...v]
+      if (modernThrow && onPlate)
+        this.collectContacts(b, new Map(), true, undefined, onPlate, true)
       b.state = 'hit'
       b.velocity = [0, 0, 0]
       return
@@ -1203,6 +1311,7 @@ export class MotionWorld {
       b.pos.some((p) => Math.abs(p) > 30000000)
     ) {
       b.state = 'outside'
+      if (b.pearl) b.pearl.exitVelocity = [...v]
       b.velocity = [0, 0, 0]
       return
     }
@@ -1211,13 +1320,22 @@ export class MotionWorld {
       if (b.gravity) v[1] -= this.legacyThrow === '1.20.1' ? Math.fround(0.03) : 0.03
     } else if (!thrown) {
       let drag =
-        water && !item ? (b.projectile ? 0.6 : 0.8) : b.projectile ? 0.99 : grounded ? 0.588 : 0.98
+        water && !item
+          ? b.projectile
+            ? 0.6
+            : 0.8
+          : b.projectile
+            ? 0.99
+            : grounded
+              ? 0.588
+              : 0.98
       if (b.cart) {
         b.cartGrounded = grounded
         drag = grounded ? 1 : Math.fround(0.95)
         this.bubbleContact(b)
         const [a, h, c] = b.pos
-        const floor = this.cells[this.at([Math.floor(a), Math.floor(h - 0.500001), Math.floor(c)])]
+        const floor =
+          this.cells[this.at([Math.floor(a), Math.floor(h - 0.500001), Math.floor(c)])]
         const atFeet = this.cells[this.at([Math.floor(a), Math.floor(h), Math.floor(c)])]
         if (
           atFeet?.id !== 'bubble_column' &&
@@ -1248,7 +1366,9 @@ export class MotionWorld {
             : floor === 'ice' || floor === 'packed_ice' || floor === 'frosted_ice'
               ? 0.98
               : 0.6
-        drag = grounded ? Math.fround(Math.fround(friction) * Math.fround(0.98)) : Math.fround(0.98)
+        drag = grounded
+          ? Math.fround(Math.fround(friction) * Math.fround(0.98))
+          : Math.fround(0.98)
       }
       if (stand && !water) {
         // LivingEntity applies gravity after moving and uses the previous
@@ -1273,13 +1393,25 @@ export class MotionWorld {
       const [a, h, c] = b.pos
       b.web =
         this.cells[this.at([Math.floor(a), Math.floor(h), Math.floor(c)])]?.id === 'cobweb' ||
-        this.cells[this.at([Math.floor(a), Math.floor(h + 0.249), Math.floor(c)])]?.id === 'cobweb'
+        this.cells[this.at([Math.floor(a), Math.floor(h + 0.249), Math.floor(c)])]?.id ===
+          'cobweb'
+    }
+    if (modernThrow) {
+      this.bubbleContact(b)
+      b.wetThrow = this.intersectsWater(b)
+      const at = this.cells[this.at(b.pos.map(Math.floor) as Vec)]
+      b.state = at?.id === 'bubble_column' ? 'bubble' : b.wetThrow ? 'water' : 'air'
+      return
     }
     // Java samples water at the start of an item tick and again after drag.
     const immersed = item ? this.current(b) > 0 : water
     b.state =
       c?.id === 'bubble_column' ? 'bubble' : immersed ? 'water' : grounded ? 'ground' : 'air'
-    for (let i = 0; i < 3; i++) v[i] = Math.abs(v[i]) < (item ? 1e-10 : 0.0001) ? 0 : clamp(v[i])
+    // Manual launch inputs are bounded separately. Do not truncate the
+    // velocity accumulated by multiple explosions or round away slow drift.
+    if (!thrown)
+      for (let i = 0; i < 3; i++)
+        v[i] = Math.abs(v[i]) < (item ? 1e-10 : 0.0001) ? 0 : clamp(v[i])
   }
   blocksHopper(i: number) {
     const c = this.cells[i]
@@ -1295,7 +1427,7 @@ export class MotionWorld {
     if (mx * mx + mz * mz > 0.001) b.cartYaw = (Math.atan2(mz, mx) * 180) / Math.PI
     // OldMinecartBehavior checks a box expanded by 0.2 horizontally.
     // Each cart can call push on its neighbor in the same game tick.
-    for (const other of this.movingCarts) {
+    for (const other of this.cartsNear(b.pos)) {
       if (
         other === b ||
         other.state === 'outside' ||
@@ -1310,7 +1442,8 @@ export class MotionWorld {
       const distance = Math.hypot(dx, dz)
       if (distance * distance < Math.fround(0.0001)) continue
       const yaw = ((other.cartYaw ?? 0) * Math.PI) / 180
-      if (Math.abs(dx * Math.cos(yaw) + dz * Math.sin(yaw)) < Math.fround(0.8) * distance) continue
+      if (Math.abs(dx * Math.cos(yaw) + dz * Math.sin(yaw)) < Math.fround(0.8) * distance)
+        continue
       const impulse = (Math.fround(0.1) * 0.5 * Math.min(1, 1 / distance)) / distance
       const furnace = b.id === 'furnace_minecart',
         adjacent = other.id === 'furnace_minecart'
@@ -1334,13 +1467,18 @@ export class MotionWorld {
   // ArmorStand.pushEntities calls back into nearby rideable minecarts.
   // The cart receives the full impulse, the stand one quarter of it.
   private pushStand(b: Body) {
-    for (const cart of this.movingCarts) {
+    for (const cart of this.cartsNear(b.pos)) {
       if (cart.id !== 'minecart' || cart.state === 'outside') continue
       const dx = b.pos[0] - cart.pos[0],
         dy = b.pos[1] - cart.pos[1],
         dz = b.pos[2] - cart.pos[2]
       const d2 = dx * dx + dz * dz
-      if (d2 + dy * dy > 0.2 || d2 < Math.fround(0.0001) || dy >= cart.height || dy <= -b.height)
+      if (
+        d2 + dy * dy > 0.2 ||
+        d2 < Math.fround(0.0001) ||
+        dy >= cart.height ||
+        dy <= -b.height
+      )
         continue
       const impulse = (Math.fround(0.1) * 0.5) / Math.sqrt(d2)
       for (const k of [0, 2]) {
@@ -1356,15 +1494,25 @@ export class MotionWorld {
     onDetector?: (i: number, signal: number) => void,
     onCart?: (cart: Cart) => void,
     onPlate?: (i: number) => void,
-    onBoundary?: (kind: 'outside' | 'portal', body: Body) => void,
+    onBoundary?: (kind: 'outside' | 'portal' | 'itemPortal', body: Body) => void,
+    tick = this.tick + 1,
   ) {
+    this.tick = tick
     this.pistonDeltas.clear()
+    this.pushCandidates = undefined
+    if (this.bodies.size >= 8 && this.offsets.size + this.retracting.size > 0) {
+      this.movingShapes = new MovingShapes()
+      for (const i of this.offsets.keys()) this.movingShapes.add(this.cells[i].pos)
+      for (const i of this.retracting.keys()) this.movingShapes.add(this.cells[i].pos)
+    }
     const contacts = new Map<number, number>()
     this.detected.clear()
     for (const b of this.bodies.values()) {
       b.ticked = this.chunks.entities(b.pos)
       if (b.ticked && b.cart && b.state !== 'outside') this.movingCarts.push(b)
     }
+    if (this.movingCarts.length >= 32)
+      this.cartCandidates = new BodyCandidates(this.movingCarts)
     for (const b of this.bodies.values()) {
       // Test at the start of movement. Crossing the boundary does not undo
       // this tick, but the next tick uses the new chunk.
@@ -1372,8 +1520,17 @@ export class MotionWorld {
         this.collectContacts(b, contacts, true)
         continue
       }
-      if (b.fuse !== undefined) {
+      // Block contact is recorded after movement. Java processes an item's
+      // portal at its next base tick, before it moves or can merge again.
+      if (b.enteringPortal) {
+        this.micro?.entity(b, '掉落物离开当前维度', b.pos)
+        onBoundary?.('itemPortal', b)
+        this.replace(b.index)
+        continue
+      }
+      if (b.fuse !== undefined && !this.tnt) {
         if (--b.fuse === 0) {
+          this.micro?.entity(b, 'TNT 引信到期 · 移除实体')
           this.replace(b.index)
           continue
         }
@@ -1383,28 +1540,66 @@ export class MotionWorld {
       const pos: Vec = [...b.pos],
         velocity: Vec = [...b.velocity],
         state = b.state
-      this.advance(b)
-      if (b.boat && this.touchesPortal(b)) {
-        b.state = 'portal'
-        b.velocity = [0, 0, 0]
+      if (b.falling !== undefined) {
+        if (this.advanceFalling(b, pos)) continue
+      } else this.advance(b, onPlate)
+      if (
+        b.item &&
+        this.hasLava &&
+        burned(
+          b,
+          touchesLava(pos, b.pos, this.blockAt, this.table),
+          b.state === 'water' || b.state === 'bubble',
+          this.table,
+        )
+      ) {
+        this.micro?.entity(b, '熔岩烧毁掉落物', b.pos)
+        this.replace(b.index)
+        continue
+      }
+      if (b.fuse !== undefined && this.tnt) {
+        this.dirty.add(b.index)
+        if (--b.fuse === 0) {
+          const center: Vec = [b.pos[0], b.pos[1] + b.height * 0.0625, b.pos[2]]
+          this.micro?.entity(b, this.tnt.explode ? 'TNT 爆炸' : 'TNT 引信到期 · 移除实体')
+          this.replace(b.index)
+          this.tnt.explode?.(center)
+          continue
+        }
+      }
+      if (this.hasPortal && (b.boat || b.item) && this.touchesPortal(b)) {
+        if (b.item) b.enteringPortal = true
+        else {
+          b.state = 'portal'
+          b.velocity = [0, 0, 0]
+        }
       }
       if ((b.state as BodyState) === 'outside') onBoundary?.('outside', b)
       else if (b.state === 'portal') onBoundary?.('portal', b)
       if (this.micro && (this.micro.deep || b.state !== state))
         this.micro.entity(b, '实体运动 · ' + motionNames[b.state], pos)
-      if (b.cart) this.pushCarts(b, pos)
+      if (b.cart) {
+        // A falling cart or a snap onto a different rail can exceed the
+        // index padding. Use the full ordered list for the rest of the tick.
+        if (this.cartCandidates && pos.some((p, k) => Math.abs(p - b.pos[k]) >= 1))
+          this.cartCandidates = undefined
+        this.pushCarts(b, pos)
+      }
       this.collectContacts(b, contacts, true, onDetector, onPlate)
       if (b.id === 'armor_stand') this.pushStand(b)
       // MinecartHopper sucks during its own entity tick. Later item entities
       // have not moved yet, and a second cart cannot take the same stack.
       if (b.cart && b.cargo && (b.state as BodyState) !== 'outside') onCart?.(b as Cart)
-      if (b.item && b.age) {
+      if (this.merge && b.item && !b.noMerge && b.age) {
         const crossed = pos.some((v, k) => Math.floor(v) !== Math.floor(b.pos[k]))
-        b.mergeDue = b.age % (crossed ? 2 : 40) === 0
+        if (b.age % (crossed ? 2 : 40) === 0) this.merge(b.index, b.pos, b.item)
       }
-      if (!xy(pos, b.pos) || !xy(velocity, b.velocity) || state !== b.state) this.dirty.add(b.index)
+      if (!xy(pos, b.pos) || !xy(velocity, b.velocity) || state !== b.state)
+        this.dirty.add(b.index)
     }
     this.movingCarts.length = 0
+    this.cartCandidates = undefined
+    this.movingShapes = undefined
     return contacts
   }
   detectorSignals() {
@@ -1457,34 +1652,41 @@ export class MotionWorld {
     if (b.state === 'hit' || b.state === 'outside' || b.state === 'portal') return
     const [x, y, z] = b.pos,
       r = b.radius
-    for (let a = Math.floor(x - r); a <= Math.floor(x + r); a++)
-      for (let c = Math.floor(z - r); c <= Math.floor(z + r); c++) {
-        const i = this.at([a, Math.floor(y + epsilon), c])
-        if (i < 0) continue
-        const id = this.cells[i].id,
-          detector = id === 'detector_rail'
-        if (detector ? !b.cart || platesOnly : !id.endsWith('_pressure_plate')) continue
-        if (
-          (id === 'stone_pressure_plate' || id === 'polished_blackstone_pressure_plate') &&
-          b.id !== 'armor_stand'
-        )
-          continue
-        const inset = detector ? 0.2 : 0.0625
-        if (
-          y - this.cells[i].pos[1] >= (detector ? 0.8 : 0.25) ||
-          x + r <= a + inset ||
-          x - r >= a + 1 - inset ||
-          z + r <= c + inset ||
-          z - r >= c + 1 - inset
-        )
-          continue
-        if (detector && b.cargo && !this.detected.has(i)) this.detected.set(i, b)
-        if (fromMovement && !b.ticked) continue
-        if (this.micro?.deep) this.micro.block(i, 'entity', '接触 ' + b.id + ' #' + b.index, b.pos)
-        if (detector && !contacts.has(i)) onDetector?.(i, cargoSignal(this.detected.get(i) ?? b))
-        if (!detector && !contacts.has(i)) onPlate?.(i)
-        contacts.set(i, (contacts.get(i) ?? 0) + 1)
-      }
+    // A descending pearl can straddle the bottom of a plate's cell.
+    const bottom = Math.floor(y + epsilon)
+    const top =
+      b.projectile && throwable.test(b.id) ? Math.floor(y + b.height - epsilon) : bottom
+    for (let h = bottom; h <= top; h++)
+      for (let a = Math.floor(x - r); a <= Math.floor(x + r); a++)
+        for (let c = Math.floor(z - r); c <= Math.floor(z + r); c++) {
+          const i = this.at([a, h, c])
+          if (i < 0) continue
+          const id = this.cells[i].id,
+            detector = id === 'detector_rail'
+          if (detector ? !b.cart || platesOnly : !id.endsWith('_pressure_plate')) continue
+          if (
+            (id === 'stone_pressure_plate' || id === 'polished_blackstone_pressure_plate') &&
+            b.id !== 'armor_stand'
+          )
+            continue
+          const inset = detector ? 0.2 : 0.0625
+          if (
+            y - this.cells[i].pos[1] >= (detector ? 0.8 : 0.25) ||
+            x + r <= a + inset ||
+            x - r >= a + 1 - inset ||
+            z + r <= c + inset ||
+            z - r >= c + 1 - inset
+          )
+            continue
+          if (detector && b.cargo && !this.detected.has(i)) this.detected.set(i, b)
+          if (fromMovement && !b.ticked) continue
+          if (this.micro?.deep)
+            this.micro.block(i, 'entity', '接触 ' + b.id + ' #' + b.index, b.pos)
+          if (detector && !contacts.has(i))
+            onDetector?.(i, cargoSignal(this.detected.get(i) ?? b))
+          if (!detector && !contacts.has(i)) onPlate?.(i)
+          contacts.set(i, (contacts.get(i) ?? 0) + 1)
+        }
   }
   changes() {
     const updates: BodyUpdate[] = []
@@ -1501,7 +1703,9 @@ export class MotionWorld {
           ...(b.cargo ? { cargo: b.cargo.slice() } : {}),
           ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
           ...(b.railAngles ? { railAngles: b.railAngles } : {}),
+          ...(b.pearl ? { pearl: structuredClone(b.pearl) } : {}),
           ...(b.item ? { item: b.item } : {}),
+          ...(b.falling !== undefined ? { block: this.cells[b.falling].id } : {}),
           ...(b.fuse !== undefined ? { fuse: b.fuse } : {}),
         })
     }

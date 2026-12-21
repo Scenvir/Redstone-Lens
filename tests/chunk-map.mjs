@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { resolve } from 'node:path'
@@ -160,7 +161,7 @@ try {
     await click('固定范围')
     await click('适应全部')
     assert.equal(await map.locator('[data-mode=entity]').count(), 5)
-    await click('重置')
+    await resetSession(p)
     await tick(0)
     assert.equal(await map.getAttribute('data-occupied'), '4')
     assert.equal(await map.getAttribute('data-area'), '-1,-1,2,2')

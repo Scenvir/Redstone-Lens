@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { readdirSync, readFileSync } from 'node:fs'
 import { simulationEdge } from './fixtures.mjs'
@@ -122,7 +123,7 @@ try {
       await tick(2)
       await button('+1 gt').click()
       await tick(3)
-      await button('重置').click()
+      await resetSession(p)
       await tick(0)
       await button('退出模拟').click()
       await idle()

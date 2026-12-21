@@ -16,6 +16,7 @@ import {
 } from './editing'
 import type { Scene, Vec } from './litematic'
 import type { EditHit, Stage } from './stage'
+import { discItems } from './vanilla'
 import { BlockList, StateControls, StockEditor } from './inventory'
 import { useSelection } from './selection-panel'
 import { used } from './creative'
@@ -126,7 +127,7 @@ export function Editor({
   const blocks = editBlocks(scene.parts)
   const needsCatalog = open || !!preferred || !!entity || mode === '调整'
   const library = useMemo(
-    () => (needsCatalog ? catalog(scene.parts, pack) : undefined),
+    () => (needsCatalog ? catalog(scene.parts, pack, scene.version) : undefined),
     [scene, pack, needsCatalog],
   )
   const bytes = useMemo(() => editBytes(draft.past), [draft.past])
@@ -749,8 +750,12 @@ export function Editor({
                     <StockEditor
                       key={adjust.pos.join() + adjust.id}
                       part={adjust}
-                      preferred={stockItem}
-                      items={library!.items}
+                      preferred={adjust.id === 'minecraft:jukebox' ? undefined : stockItem}
+                      items={
+                        adjust.id === 'minecraft:jukebox'
+                          ? discItems(scene.version)
+                          : library!.items
+                      }
                       label={label}
                       glyph={glyph}
                       apply={(stock) => apply({ pos: at, stock })}

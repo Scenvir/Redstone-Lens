@@ -12,11 +12,37 @@ import {
   type Change,
   type BudState,
   type SimulationOptions,
+  type Action as SimulationAction,
 } from './circuit.ts'
 import type { MicroLog, Phase, Supply } from './micro.ts'
 import type { Props, Vec } from './litematic.ts'
-import { directions as names, pistonLayout, planPiston, shift, wetPayload } from './pistons.ts'
+import {
+  delta,
+  directions as names,
+  pistonLayout,
+  planPiston,
+  shift,
+  wetPayload,
+} from './pistons.ts'
+import { isPane, connectionMask, noteInstrument } from './panes.ts'
+import {
+  containsWater,
+  gravityBlock,
+  liquidWater,
+  powder,
+  powderContact,
+  replaces,
+} from './gravity.ts'
+import { BlockDrops } from './drops.ts'
+import { attached, canShed, floorCoral, isCarpet } from './fragile.ts'
+import { Explosion } from './explosion.ts'
+import { defaultSeed, validSeed, BlastRandom } from './random.ts'
+import { pearlShot, type PearlThrow } from './player-throw.ts'
 import { MotionWorld, type BodySpec } from './motion.ts'
+import { BlockIndex } from './spatial.ts'
+import { mechanics } from './vanilla.ts'
+import { waterLayout, fluidDelay, WaterFlow, type Fluid, type Product } from './flow.ts'
+import { NoonLight } from './skylight.ts'
 import { Transport } from './transport.ts'
 import { connected, switchRail, track } from './rails.ts'
 import { ChunkSchedule, type ChunkPlan } from './placement.ts'
@@ -63,7 +89,7 @@ export class Circuit {
     detail?: string,
     inputs?: Supply[],
   ) => void
-  private index = new Map<string, number>()
+  private index: BlockIndex
   private pistonChecks = new Map<number, boolean | { extend: boolean; cause: number }>()
   private watchPower = new Set<number>()
   private hasBuds = false
@@ -83,9 +109,17 @@ export class Circuit {
     id = this.cells[index].id,
   ) {
     const count = (this.reviews.get(kind)?.count ?? 0) + 1
-    this.reviews.set(kind, { kind, count, tick: this.tick, index, pos: [...pos], id })
+    this.reviews.set(kind, {
+      kind,
+      count,
+      tick: this.tick,
+      index,
+      pos: [...pos],
+      id,
+    })
   }
   private moving = new Set<number>()
+  private placingPayload = false
   private offsets = new Map<number, Vec>()
   private displaced = new Set<number>()
   private dirty = new NeighborUpdates<
@@ -100,13 +134,16 @@ export class Circuit {
       this.micro.current = undefined
     }
   }
-  trace(log: MicroLog) {
+  setEventLog(log: MicroLog) {
     this.micro = log
-    log.cells = this.cells
-    log.phase = this.phase
-    if (log.result.probe) log.result.probe.initial = this.power[log.probeIndex!]
     if (this.world) this.world.micro = log
     if (this.transport) this.transport.micro = log
+    log.cells = this.cells
+    log.phase = this.phase
+  }
+  trace(log: MicroLog) {
+    this.setEventLog(log)
+    if (log.result.probe) log.result.probe.initial = this.power[log.probeIndex!]
     this.onWrite = (index, before, after, props, detail, inputs) => {
       const state =
         before === after
@@ -127,6 +164,7 @@ export class Circuit {
   private queued: Uint8Array
   private changed = new Set<number>()
   private events = new TickQueue()
+  private flow?: WaterFlow
   private waterTicks = new TickQueue()
   private burns = new Map<number, number[]>()
   private initializing = true
@@ -136,10 +174,24 @@ export class Circuit {
   private readonly origin: Vec
   private readonly chunks: ChunkSchedule
   private rewired = 0
+  blasts?: Frame['blasts']
   private world?: MotionWorld
+  private readonly options: SimulationOptions
+  private throws = 0
+  private drops?: BlockDrops
+  private readonly noDrops: boolean
+  // Only batch experiments collect coordinates. Normal playback keeps counters.
+  onBlastRemoval?: (pos: Vec) => void
+  private resolvingBlast = false
+  private removedBlocks = 0
+  private hardened = new Set<number>()
   private transport?: Transport
   private ticking = false
   private contacts?: Map<number, number>
+  private sky?: NoonLight
+  private readonly table: ReturnType<typeof mechanics>
+  private readonly hasPanes: boolean
+  private readonly hasWalls: boolean
   private detectors: number[] = []
   private cartSignals = new Map<number, number>()
   constructor(
@@ -148,11 +200,19 @@ export class Circuit {
     options: SimulationOptions = {},
     log?: MicroLog,
   ) {
+    this.options = options
+    this.table = mechanics(options.dataVersion)
+    this.noDrops = !!options.noDrops && options.physics !== false
+    const seed = options.seed ?? defaultSeed
+    if (!validSeed(seed)) throw RangeError('模拟种子必须是 0 到 4294967295 的整数')
     this.origin = options.origin ? [...options.origin] : [0, 0, 0]
     this.chunks = new ChunkSchedule(this.origin, options.chunks)
-    source = pistonLayout(source)
+    source = waterLayout(pistonLayout(source), options.waterFlow)
     const n = source.length
     this.cells = source.map((p) => ({ ...p, state: { ...p.state } }))
+    this.index = new BlockIndex(source)
+    this.hasPanes = source.some((c) => isPane(c.id))
+    this.hasWalls = source.some((c) => c.id.endsWith('_wall'))
     this.kind = source.map((p) => component(p.id))
     this.power = Uint8Array.from(source, (p) => level(p.saved ?? readLevel(p.id, p.state)))
     this.conductor = Uint8Array.from(source, (p) => Number(conducts(p)))
@@ -166,7 +226,10 @@ export class Circuit {
       ),
     )
     this.support = Int8Array.from(source, (p, i) =>
-      p.id === 'redstone_wall_torch' || p.state.face === 'wall'
+      p.id.endsWith('wall_torch') ||
+      p.id === 'ladder' ||
+      p.id === 'tripwire_hook' ||
+      p.state.face === 'wall'
         ? this.facing[i] ^ 1
         : p.state.face === 'ceiling'
           ? UP
@@ -176,14 +239,24 @@ export class Circuit {
       this.micro = log
       log.cells = this.cells
     }
+    if (options.waterFlow)
+      this.flow = new WaterFlow(
+        {
+          cells: this.cells,
+          at: this.at,
+          moving: this.moving,
+          closed: (i, d) => this.blocksWater(i, d),
+          change: (i, pos, level, fluid, slow) => this.changeFluid(i, pos, level, fluid, slow),
+          form: (i, product, target) => this.formBlock(i, product, target),
+          wash: (i, fluid) =>
+            fluid === 'lava' ? this.removeBlock(i, '熔岩冲毁') : this.breakBlock(i, '水流冲刷'),
+          overflow: (i, pos, fluid) => this.review('flowLimit', i, pos, fluid),
+        },
+        options.waterFlow,
+        seed,
+        this.table.version,
+      )
     this.queued = new Uint8Array(n)
-    const index = this.index
-    for (let i = 0; i < n; i++) {
-      if (source[i].hidden) continue
-      const key = source[i].pos.join()
-      if (index.has(key)) throw Error('存在重叠区域，请先合并同一坐标的方块。')
-      index.set(key, i)
-    }
     for (let i = 0; i < n; i++) {
       if (source[i].hidden) continue
       const [x, y, z] = source[i].pos
@@ -191,95 +264,171 @@ export class Circuit {
         const delta = d & 1 ? -1 : 1
         const a = x + (d < 2 ? delta : 0),
           c = z + (d >= 2 && d < 4 ? delta : 0)
-        this.adjacent[i * 6 + d] = index.get([a, y + (d >= 4 ? delta : 0), c].join()) ?? -1
+        this.adjacent[i * 6 + d] = this.index.get(a, y + (d >= 4 ? delta : 0), c)
       }
       if (this.kind[i] === 'wire') this.connectDust(i, true)
+      // Direct Circuit clients may supply a bare, explicitly empty jukebox.
+      if (
+        this.kind[i] === 'jukebox' &&
+        !this.cells[i].storage &&
+        !this.cells[i].stock &&
+        this.cells[i].state.has_record === 'false'
+      ) {
+        this.cells[i].storage = true
+        this.cells[i].stock = {
+          size: 1,
+          readyAt: 0,
+          items: [],
+          player: { remaining: 0, position: -1, startAfter: 0 },
+        }
+      }
+      if (this.kind[i] === 'composter') {
+        this.cells[i].analog = this.power[i]
+        // A projection stores the level, but not the elapsed fermentation time.
+        if (this.power[i] === 7) this.schedule(i, 20, 'compost')
+      }
+      // Restoring a saved shape calls LiquidBlock.onPlace. Waterlogged
+      // stairs/slabs instead schedule water from a subsequent shape update.
+      if (this.flow && (options.refreshOnLoad || source[i].state.waterlogged !== 'true'))
+        this.scheduleFlow(i)
       if (options.daylight && source[i].id === 'daylight_detector') this.detectors.push(i)
       if (this.kind[i] === 'observer' && this.power[i]) this.schedule(i, 2, 'fall')
       if (this.kind[i] === 'button' && this.power[i])
         this.schedule(i, this.buttonTime(i), 'release')
+      if (options.refreshOnLoad) this.checkDistance(i)
       this.enqueue(i, !!options.refreshOnLoad)
     }
     this.hasBuds = this.kind.includes('piston') || this.kind.includes('dispenser')
     const breakable = this.kind.includes('piston') && source.some((c) => c.deployed)
+    const gravity =
+      options.physics !== false &&
+      source.some((c) => gravityBlock(c.id) || c.id === 'scaffolding')
+    const debris =
+      options.physics !== false &&
+      (gravity ||
+        (options.explosions && this.kind.includes('tnt')) ||
+        ((this.flow || this.kind.includes('piston') || this.kind.includes('tnt')) &&
+          source.some((c) => canShed(c.id))))
     const logistics =
       options.transport !== false &&
-      (breakable ||
+      (debris ||
+        breakable ||
         (options.physics !== false && bodies.some((b) => b.cargo || b.item)) ||
-        source.some(
+        this.cells.some(
           (c) =>
             c.stock &&
             (c.id === 'hopper' ||
               c.id === 'dropper' ||
               c.id === 'dispenser' ||
-              c.id === 'furnace' ||
+              c.stock.player ||
+              c.stock.furnace ||
               c.id === 'crafter'),
         ))
     if (
       options.physics !== false &&
-      (bodies.length ||
+      (debris ||
+        bodies.length ||
         this.kind.includes('tnt') ||
         (logistics &&
           (breakable || this.kind.includes('dispenser') || this.kind.includes('crafter'))))
     )
-      this.world = new MotionWorld(
-        bodies,
-        this.cells,
-        this.at,
-        this.offsets,
-        this.chunks,
-        options.legacyThrow,
-        options.fixedHitMargin,
-        options.legacyItemDrag ? 0.98 : Math.fround(0.98),
-      )
+      this.world = this.makeWorld(bodies)
     else if (
+      !this.flow &&
       !this.hasBuds &&
       !this.kind.some((k) =>
         ['rail', 'track', 'repeater', 'comparator', 'observer', 'wire', 'torch'].includes(k),
       )
     )
-      this.index.clear()
+      this.index = new BlockIndex([])
+    if (
+      this.world &&
+      (options.explosions || options.seed !== undefined) &&
+      this.kind.includes('tnt')
+    ) {
+      const blast = options.explosions ? new Explosion(seed, options.dataVersion) : undefined
+      this.world.tnt = {
+        random: blast?.random ?? new BlastRandom(seed),
+        drag: options.dataVersion && options.dataVersion <= 4189 ? 0.98 : Math.fround(0.98),
+        explode: blast ? (center) => this.explode(blast, center) : undefined,
+      }
+    }
+    if (this.world && gravity) {
+      this.world.gravity = {
+        drag: options.dataVersion && options.dataVersion <= 4189 ? 0.98 : Math.fround(0.98),
+        moving: (j) =>
+          this.moving.has(j) || this.offsets.has(j) || this.cells[j]?.id === 'moving_piston',
+        land: (index, pos, wet) => this.land(index, pos, wet),
+      }
+      if (options.refreshOnLoad) this.cells.forEach((_, i) => this.checkGravity(i))
+    }
+    if (this.world && debris && !this.noDrops)
+      this.drops = new BlockDrops(this.world, seed, options.dataVersion ?? 0, (kind, i) =>
+        this.review(kind, i),
+      )
     if (logistics)
-      this.transport = new Transport({
-        cells: this.cells,
-        facing: this.facing,
-        near: (i, d) => this.near(i, d),
-        at: this.at,
-        world: this.world,
-        chunks: this.chunks,
-        review: (kind, index) => this.review(kind, index),
-        waterlog: (j, wet) =>
-          this.write(j, this.power[j], { waterlogged: String(wet) }, wet ? '方块含水' : '方块排水'),
-        setOccupied: (j, occupied) => {
-          this.facing[j] = Math.max(0, names.indexOf(this.cells[j].state.facing))
-          this.relocate([j], () => {
-            this.cells[j].hidden = !occupied
-          })
+      this.transport = new Transport(
+        {
+          cells: this.cells,
+          noDrops: this.noDrops,
+          table: this.table,
+          music: (i, playing, occupied, detail) => {
+            const level = playing ? 15 : 0
+            if (this.power[i] === level && this.cells[i].state.has_record === String(occupied))
+              this.onWrite?.(i, level, level, {}, detail)
+            else this.write(i, level, { has_record: String(occupied) }, detail)
+            this.updateComparators(i)
+            this.settle()
+          },
+          moving: this.moving,
+          compost: (i, level) => this.compost(i, level),
+          facing: this.facing,
+          near: (i, d) => this.near(i, d),
+          at: this.at,
+          world: this.world,
+          chunks: this.chunks,
+          review: (kind, index) => this.review(kind, index),
+          pourWater: (j) => this.write(j, 0, { level: '0' }, '发射器补成水源'),
+          waterlog: (j, wet) =>
+            this.write(
+              j,
+              this.power[j],
+              { waterlogged: String(wet) },
+              wet ? '方块含水' : '方块排水',
+            ),
+          setOccupied: (j, occupied) => {
+            this.facing[j] = Math.max(0, names.indexOf(this.cells[j].state.facing))
+            this.relocate([j], () => {
+              this.cells[j].hidden = !occupied
+            })
+          },
+          light: (i, lit) =>
+            this.write(i, lit ? 15 : 0, { lit: String(lit) }, lit ? '熔炉点亮' : '熔炉熄灭'),
+          crafting: (i, active) =>
+            this.write(
+              i,
+              this.power[i],
+              { crafting: String(active) },
+              active ? '开始合成' : '合成结束',
+            ),
+          flush: () => this.settle(),
+          daylight: options.daylight ? (i) => this.daylight(i) : undefined,
+          update: (i, detail) => {
+            if (detail) this.onWrite?.(i, this.power[i], this.power[i], {}, detail)
+            this.updateComparators(i)
+          },
         },
-        light: (i, lit) =>
-          this.write(i, lit ? 15 : 0, { lit: String(lit) }, lit ? '熔炉点亮' : '熔炉熄灭'),
-        crafting: (i, active) =>
-          this.write(
-            i,
-            this.power[i],
-            { crafting: String(active) },
-            active ? '开始合成' : '合成结束',
-          ),
-        flush: () => this.settle(),
-        daylight: options.daylight ? (i) => this.daylight(i) : undefined,
-        update: (i, detail) => {
-          if (detail) this.onWrite?.(i, this.power[i], this.power[i], {}, detail)
-          this.updateComparators(i)
-        },
-      })
+        seed,
+      )
     if (log) this.trace(log)
+    if (this.flow) this.flow.initialize()
     // In full-update mode, process the initial notifications in file order,
     // including nested dust updates before the next unrelated block. Treat
     // loaded QC devices normally instead of preserving a saved latch.
     if (options.refreshOnLoad) this.initializing = false
     this.settle()
     for (let i = 0; i < n; i++) {
-      if (this.kind[i] === 'comparator') this.changed.add(i)
+      if (this.kind[i] === 'comparator' || this.kind[i] === 'jukebox') this.changed.add(i)
     }
     this.initializing = false
     this.checkBuds()
@@ -300,10 +449,22 @@ export class Circuit {
   private near(i: number, d: number) {
     return this.adjacent[i * 6 + d]
   }
+  private compost(i: number, level: number) {
+    this.cells[i].analog = level
+    this.write(
+      i,
+      level,
+      { level: String(level) },
+      level === 8 ? '堆肥成熟' : level === 0 ? '取出骨粉' : '堆肥升至 ' + level + ' 级',
+    )
+    this.updateComparators(i)
+    this.settle()
+    if (level === 7) this.schedule(i, 20, 'compost')
+  }
   private solidAt(i: number) {
     return !!this.conductor[i] && !this.moving.has(i)
   }
-  private connectDust(i: number, loading = false) {
+  private dustShape(i: number, loading = false) {
     const { state, pos } = this.cells[i]
     // Some conversions save every wire as a dot. Reconstruct only forced
     // connections, leaving isolated dots and explicit line shapes intact.
@@ -344,24 +505,29 @@ export class Circuit {
           'plate',
           'detector',
           'analog',
+          'jukebox',
           'comparator',
         ].includes(k ?? '') ||
         (k === 'repeater' && this.facing[j] >> 1 === d >> 1) ||
         (k === 'observer' && this.facing[j] === d)
       ) {
-        sides[names[d]] = climb && !this.cells[j]?.id.endsWith('_slab') ? 'up' : 'side'
+        sides[names[d]] = climb && this.connections(j) & (32 << (d ^ 1)) ? 'up' : 'side'
         links.push(d)
       }
     }
     if (links.length === 1) sides[names[links[0] ^ 1]] = 'side'
-    if (loading && links.length) {
-      Object.assign(state, sides)
+    if (loading && !links.length) return
+    if (!links.length && !dot) for (const key in sides) sides[key] = 'side'
+    return sides
+  }
+  private connectDust(i: number, loading = false) {
+    const sides = this.dustShape(i, loading)
+    if (!sides) return
+    if (loading) {
+      Object.assign(this.cells[i].state, sides)
       this.changed.add(i)
       this.rewired++
-    } else if (!loading) {
-      if (!links.length && !dot) for (const key in sides) sides[key] = 'side'
-      this.write(i, this.power[i], sides, '红石粉连接更新')
-    }
+    } else this.write(i, this.power[i], sides, '红石粉连接更新')
   }
   private dustNeighbors(i: number, wires: Set<number>) {
     for (const d of [0, 1, 2, 3, DOWN]) {
@@ -379,15 +545,43 @@ export class Circuit {
       !this.cells[i].hidden
     ) {
       const base = this.near(i, this.facing[i] ^ 1)
-      if (base >= 0 && this.cells[base].head === i && this.power[base] && !this.motions.has(base))
+      if (
+        base >= 0 &&
+        this.cells[base].head === i &&
+        this.power[base] &&
+        !this.motions.has(base)
+      )
         return base
     }
     return i
   }
   private enqueue(i: number, signalUpdate = false, from?: number, via?: number | Vec) {
-    if (this.kind[i] === 'track' && !signalUpdate) return
-    if (this.kind[i] === 'passive') i = this.receiver(i)
-    if (i < 0 || this.kind[i] === 'passive' || this.kind[i] === 'observer') return
+    if (i < 0) return
+    switch (this.kind[i]) {
+      case 'passive': {
+        // A powered component can issue neighborChanged around its output
+        // block. Even an otherwise inert fluid at that second ring ticks.
+        if (
+          signalUpdate &&
+          this.flow &&
+          !this.initializing &&
+          (this.cells[i].id === 'water' || this.cells[i].id === 'lava')
+        )
+          this.scheduleFlow(i)
+        const base = this.receiver(i)
+        if (base === i) return
+        i = base
+        break
+      }
+      case 'observer':
+      case 'composter':
+      case 'jukebox':
+      case 'leaves':
+      case 'scaffold':
+        return
+      case 'track':
+        if (!signalUpdate) return
+    }
     if (this.initializing) {
       if (this.queued[i]) return
       this.queued[i] = 1
@@ -406,7 +600,10 @@ export class Circuit {
     // Java torches and diodes ignore neighbor rescheduling while still due
     // this tick. Observers can queue their next pulse during that window.
     const kind = this.kind[i]
-    if ((isDiode(kind) || (kind === 'torch' && action === 'sample')) && this.events.willTick(i)) {
+    if (
+      (isDiode(kind) || (kind === 'torch' && action === 'sample')) &&
+      this.events.willTick(i)
+    ) {
       this.micro?.block(i, 'skip', '本刻已安排执行')
       return
     }
@@ -422,15 +619,17 @@ export class Circuit {
   // Electrical availability and actual neighbor notifications are distinct.
   // A remote change above a QC device only refreshes its diagnostic reading.
   private watchAbove(i: number) {
-    const below = shift(this.cells[i].pos, DOWN)
+    const [x, y, z] = this.cells[i].pos
     for (let d = 0; d < DOWN; d++) {
-      const j = this.at(shift(below, d ^ 1))
+      const v = delta[d ^ 1]
+      const j = this.index.get(x + v[0], y - 1 + v[1], z + v[2])
       if (j >= 0 && (this.kind[j] === 'piston' || this.kind[j] === 'dispenser'))
         this.watchPower.add(j)
     }
   }
   private checkBuds() {
     for (const i of this.watchPower) {
+      if (this.cells[i].hidden) continue
       const inputs: Supply[] | undefined = this.micro?.tracing(i) ? [] : undefined
       const signal = this.moving.has(i) ? 0 : this.pistonSignal(i, inputs)
       const waiting =
@@ -455,7 +654,22 @@ export class Circuit {
     }
     this.watchPower.clear()
   }
-  private notify(i: number, change: 'neighbors' | 'block' | 'output' | 'shape' = 'neighbors') {
+  private instrument(i: number, removed = -1) {
+    const block = (j: number) =>
+      j < 0 || j === removed || this.moving.has(j) || (this.motions.has(j) && !this.power[j])
+        ? undefined
+        : this.cells[j].id
+    return noteInstrument(
+      block(this.near(i, DOWN)),
+      block(this.near(i, UP)),
+      this.options.dataVersion,
+    )
+  }
+  private notify(
+    i: number,
+    change: 'neighbors' | 'block' | 'output' | 'shape' = 'neighbors',
+    removing = false,
+  ) {
     if (this.hasBuds && !this.initializing) this.watchAbove(i)
     const k = this.kind[i]
     const stateChange = change === 'block'
@@ -471,6 +685,7 @@ export class Circuit {
       k === 'button' ||
       k === 'plate' ||
       k === 'analog' ||
+      k === 'jukebox' ||
       k === 'detector' ||
       k === 'source'
     // Direct neighbor notifications can propagate through a rail chain
@@ -496,6 +711,19 @@ export class Circuit {
     for (const d of change === 'output' ? [] : shapeOrder) {
       const j = this.near(i, d)
       if (j < 0) continue
+      if (this.flow && (stateChange || change === 'shape')) {
+        const next = this.cells[j]
+        if ((next.id === 'water' || next.id === 'lava') && !Number(next.state.level))
+          this.scheduleFlow(j)
+      }
+      if (!this.initializing) this.checkDistance(j, removing ? -1 : i)
+      if (!this.initializing && d >= UP && this.kind[j] === 'note' && !this.moving.has(j)) {
+        const instrument = this.instrument(j, removing ? i : -1)
+        if ((this.cells[j].state.instrument ?? 'harp') !== instrument)
+          this.write(j, this.power[j], { instrument }, '音色变化')
+      }
+      if (!this.initializing && this.world?.gravity && (stateChange || change === 'shape'))
+        this.checkGravity(j)
       if (
         !this.initializing &&
         this.kind[j] === 'observer' &&
@@ -514,7 +742,9 @@ export class Circuit {
           if (this.micro) this.micro.current = parent
         } else
           this.dirty.add(
-            this.micro?.deep ? { i: ~j, from: this.cells[i].pos, cause: this.micro.current } : ~j,
+            this.micro?.deep
+              ? { i: ~j, from: this.cells[i].pos, cause: this.micro.current }
+              : ~j,
           )
       }
     }
@@ -579,7 +809,9 @@ export class Circuit {
             this.watchPower.add(n)
             // A component changing beside a solid does not itself update the far side.
             const transmits =
-              mounted || around || (k === 'analog' && !this.cells[i].id.endsWith('_pressure_plate'))
+              mounted ||
+              around ||
+              (k === 'analog' && !this.cells[i].id.endsWith('_pressure_plate'))
             if (!transmits) continue
           }
           this.enqueue(n, signal && (mounted || around), i, center ?? j)
@@ -590,7 +822,10 @@ export class Circuit {
   }
   private write(i: number, p: number, props: Props, detail?: string) {
     const cell = this.cells[i]
-    if (this.power[i] === p && Object.keys(props).every((key) => cell.state[key] === props[key]))
+    if (
+      this.power[i] === p &&
+      Object.keys(props).every((key) => cell.state[key] === props[key])
+    )
       return
     // ComparatorBlock.refreshOutputState updates OutputSignal in the block entity.
     // A strength-only change still notifies the output face but sends no shape update.
@@ -598,6 +833,7 @@ export class Circuit {
       this.kind[i] === 'comparator' &&
       props.powered !== undefined &&
       props.powered === cell.state.powered
+    const songOnly = this.kind[i] === 'jukebox' && cell.state.has_record === props.has_record
     const parent = this.micro?.current
     this.onWrite?.(i, this.power[i], p, props, detail)
     Object.assign(cell.state, props)
@@ -605,8 +841,17 @@ export class Circuit {
     this.changed.add(i)
     if (this.kind[i] === 'bulb') cell.analog = cell.state.lit === 'true' ? 15 : 0
     const shapeOnly = this.kind[i] === 'wire' && props.power === undefined
-    this.notify(i, outputOnly ? 'output' : shapeOnly ? 'shape' : 'block')
+    this.notify(i, outputOnly || songOnly ? 'output' : shapeOnly ? 'shape' : 'block')
+    if (
+      this.flow &&
+      (props.waterlogged !== undefined ||
+        props.open !== undefined ||
+        ((cell.id === 'water' || cell.id === 'lava') && props.level !== undefined))
+    )
+      this.touchWater(i)
     if (this.kind[i] === 'hatch' && props.open !== undefined) this.trapdoorConnection(i)
+    if (this.kind[i] === 'gate' && props.open !== undefined)
+      this.updateWall(this.near(i, DOWN), i)
     if (this.kind[i] === 'rail') {
       for (const d of track(cell) ?? []) {
         const next = connected(cell, d, this.cellAt)
@@ -623,11 +868,16 @@ export class Circuit {
     const k = this.kind[i],
       v = this.power[i]
     if (isDiode(k) || k === 'observer') return dir === (this.facing[i] ^ 1) ? v : 0
-    if (k === 'wire')
-      return !strong && (dir === DOWN || (dir < 4 && this.cells[i].state[names[dir]] !== 'none'))
-        ? v
-        : 0
+    if (k === 'wire') {
+      if (strong || dir === UP) return 0
+      if (dir === DOWN) return v
+      // getSignal samples the live connections before a piston finishes
+      // writing the payload. The saved sides are updated only by shape updates.
+      const sides = this.placingPayload ? this.dustShape(i)! : this.cells[i].state
+      return sides[names[dir]] === 'none' ? 0 : v
+    }
     if (k === 'torch') return (strong ? dir === UP : dir !== this.support[i]) ? v : 0
+    if (k === 'jukebox') return strong ? 0 : v
     if (k === 'detector') return !strong || dir === DOWN ? v : 0
     if (k === 'lever' || k === 'button' || k === 'plate')
       return !strong || dir === this.support[i] ? v : 0
@@ -643,7 +893,10 @@ export class Circuit {
       if (j < 0) continue
       const power = this.output(j, d ^ 1, forWire || this.kind[j] !== 'wire')
       if (inputs && power)
-        this.micro!.supply(inputs, j, power, { ...extra, via: [...this.cells[i].pos] })
+        this.micro!.supply(inputs, j, power, {
+          ...extra,
+          via: [...this.cells[i].pos],
+        })
       max = Math.max(max, power)
     }
     return max
@@ -752,7 +1005,13 @@ export class Circuit {
     // Read only the signal emitted toward the torch by its support. Checking
     // every input of the support also picks up power through a second solid.
     const inputs = this.micro?.sample(i)
-    return !this.read(i, this.support[i], false, inputs, inputs ? { role: 'support' } : undefined)
+    return !this.read(
+      i,
+      this.support[i],
+      false,
+      inputs,
+      inputs ? { role: 'support' } : undefined,
+    )
   }
   private cellAt = (pos: Vec) => this.cells[this.at(pos)]
   private alignTrack(i: number, placed = false) {
@@ -787,7 +1046,7 @@ export class Circuit {
     }
     return false
   }
-  private at = (pos: Vec) => this.index.get(pos.join()) ?? -1
+  private at = (pos: Vec) => this.index.get(pos[0], pos[1], pos[2])
   // Quasi-connectivity is checked when the piston is notified. The space
   // above it can be air, so this check cannot rely on the six direct links.
   private pistonSignal(i: number, inputs?: Supply[]) {
@@ -799,15 +1058,18 @@ export class Circuit {
       if (!inputs) return 2
       signal = 2
     }
-    const above = shift(this.cells[i].pos, UP)
+    const [x, y, z] = this.cells[i].pos
     for (let d = 0; d < DOWN; d++) {
-      const j = this.at(shift(above, d))
+      const v = delta[d]
+      const j = this.index.get(x + v[0], y + 1 + v[1], z + v[2])
       if (j < 0) continue
       const direct = this.output(j, d ^ 1)
       if (inputs && direct) this.micro!.supply(inputs, j, direct, { qc: true })
       const power = Math.max(
         direct,
-        this.conductor[j] ? this.conducted(j, false, inputs, inputs ? { qc: true } : undefined) : 0,
+        this.conductor[j]
+          ? this.conducted(j, false, inputs, inputs ? { qc: true } : undefined)
+          : 0,
       )
       if (!power) continue
       if (!inputs) return 1
@@ -817,13 +1079,24 @@ export class Circuit {
   }
   // Reconnect changed faces in both directions, keeping block and probe indices.
   private relocate(ids: number[], edit: () => void, silent = -1) {
+    this.sky = undefined
     const wires = new Set<number>()
+    const walls = this.hasWalls ? new Map<number, number>() : undefined
+    const above: number[] = []
     for (const j of ids) {
       const cell = this.cells[j]
       if (cell.hidden) continue
+      if (this.world?.gravity) above.push(this.near(j, UP))
+      walls?.set(this.near(j, DOWN), j)
       this.dustNeighbors(j, wires)
-      if (j !== silent) this.notify(j)
-      this.index.delete(cell.pos.join())
+      if (this.flow) this.touchWater(j, true)
+      else if (this.waterTicks.has(j)) {
+        const task = this.waterTicks.cancel(j)
+        this.micro?.schedule(task, 'cancel', ' · 水源移走')
+      }
+      if (this.hasPanes && cell.id !== 'piston_head') this.paneConnections(j, ids)
+      if (j !== silent) this.notify(j, 'neighbors', true)
+      this.index.remove(cell.pos)
       for (let d = 0; d < 6; d++) {
         const other = this.near(j, d)
         if (other >= 0) this.adjacent[other * 6 + (d ^ 1)] = -1
@@ -836,18 +1109,29 @@ export class Circuit {
       this.changed.add(j)
       this.displaced.add(j)
       if (cell.hidden) continue
-      const key = cell.pos.join()
-      if (this.index.has(key)) throw Error('活塞移动目标已被占用，请重置模拟。')
-      this.index.set(key, j)
+      if (!this.index.insert(cell.pos, j)) throw Error('活塞移动目标已被占用，请重置模拟。')
       for (let d = 0; d < 6; d++) {
         const other = this.at(shift(cell.pos, d))
         this.adjacent[j * 6 + d] = other
         if (other >= 0) this.adjacent[other * 6 + (d ^ 1)] = j
       }
     }
-    for (const j of ids) if (!this.cells[j].hidden) this.dustNeighbors(j, wires)
-    for (const wire of wires) this.connectDust(wire)
-    for (const j of ids) if (!this.cells[j].hidden) this.notify(j)
+    for (const j of above) this.checkGravity(j)
+    for (const j of ids)
+      if (!this.cells[j].hidden) {
+        this.dustNeighbors(j, wires)
+        walls?.set(this.near(j, DOWN), j)
+      }
+    if (walls) for (const [wall, source] of walls) this.updateWall(wall, source)
+    for (const wire of wires) if (!this.cells[wire].hidden) this.connectDust(wire)
+    for (const j of ids)
+      if (!this.cells[j].hidden) {
+        if (this.hasPanes && !this.moving.has(j) && this.cells[j].id !== 'piston_head')
+          this.paneConnections(j)
+        this.notify(j)
+        if (this.flow) this.touchWater(j)
+        if (this.world?.gravity && containsWater(this.cells[j])) this.hardenNeighbors(j)
+      }
   }
   private resolvePiston(i: number, extend: boolean) {
     return planPiston(
@@ -884,36 +1168,221 @@ export class Circuit {
       this.onWrite?.(i, 0, 0, {}, '伸出受阻 · ' + reason)
     }
   }
-  private prime(i: number, inMotion: boolean) {
-    if (!this.world || !this.inputPower(i)) return
-    if (!this.world.prime(this.cells[i].pos)) {
+  private checkGravity(i: number) {
+    if (i < 0 || !this.world?.gravity || this.cells[i].hidden || this.moving.has(i)) return
+    const c = this.cells[i]
+    if (!gravityBlock(c.id)) return
+    if (powder(c.id) && this.harden(i)) return
+    if (replaces(this.cells[this.near(i, DOWN)]))
+      this.schedule(i, c.id === 'dragon_egg' ? 5 : 2, 'gravity')
+  }
+  private hardenNeighbors(i: number) {
+    for (let d = 0; d < 6; d++) {
+      if (d === UP) continue
+      const j = this.near(i, d)
+      if (j >= 0 && !this.moving.has(j) && powder(this.cells[j].id)) this.harden(j)
+    }
+  }
+  private harden(i: number, wet = false) {
+    const c = this.cells[i]
+    if (!powder(c.id)) return false
+    for (let d = 0; d <= UP && !wet; d++) {
+      const j = this.near(i, d)
+      if (j >= 0 && !this.moving.has(j))
+        wet = powderContact(this.cells[j], d, this.options.dataVersion)
+    }
+    if (!wet) return false
+    c.id = c.id.slice(0, -7)
+    this.hardened.add(i)
+    this.changed.add(i)
+    this.micro?.schedule(this.events.cancel(i), 'cancel', ' · 混凝土粉末凝固')
+    if (!c.hidden) {
+      this.onWrite?.(i, 0, 0, {}, '混凝土粉末遇水凝固')
+      this.notify(i, 'block')
+    }
+    return true
+  }
+  private land(i: number, pos: Vec, wet: boolean) {
+    const c = this.cells[i],
+      target = this.at(pos)
+    const ground = this.cells[this.at(shift(pos, DOWN))]
+    if (!replaces(this.cells[target]) || (!wet && replaces(ground))) {
+      if (this.noDrops) {
+        this.onWrite?.(i, 0, 0, {}, '下落方块无法放置 · 已关闭破坏掉落')
+        return
+      }
+      const id = 'minecraft:' + c.id
+      this.world!.spawn([pos[0] + 0.5, pos[1] + 0.125, pos[2] + 0.5], [0, 0.2, 0], {
+        id,
+        count: 1,
+        slot: 0,
+        data: { id, count: 1, Slot: 0 },
+      })
+      this.onWrite?.(i, 0, 0, {}, '下落方块无法放置 · 转为物品')
+      return
+    }
+    if (c.id === 'scaffolding') c.state.waterlogged = String(liquidWater(this.cells[target]))
+    if (target >= 0) this.removeBlock(target, '下落方块替换')
+    if (wet) this.harden(i, true)
+    this.relocate([i], () => {
+      c.pos = pos
+      c.hidden = false
+      this.power[i] = readLevel(c.id, c.state)
+      this.onWrite?.(i, 0, this.power[i], {}, wet ? '混凝土粉末落水凝固' : '下落方块落地')
+    })
+    this.checkGravity(i)
+    if (c.id === 'scaffolding') this.schedule(i, 1, 'scaffold')
+  }
+  private breakBlock(i: number, detail: string, blast = false) {
+    this.drops?.break(this.cells[i], i, blast)
+    this.removeBlock(i, detail)
+  }
+  // Inspect only faces that actually lost a supporting block. Process tall
+  // columns iteratively so a projection cannot overflow the call stack.
+  private detachUnsupported(positions: Vec[]) {
+    for (const pos of positions) {
+      for (let d = 0; d < 6; d++) {
+        const j = this.at(shift(pos, d))
+        if (
+          j < 0 ||
+          this.moving.has(j) ||
+          this.support[j] !== (d ^ 1) ||
+          !attached(this.cells[j].id)
+        )
+          continue
+        this.drops?.break(this.cells[j], j)
+        positions.push(this.cells[j].pos)
+        this.removeBlock(j, '失去支撑', false)
+        if (this.cells[j].state.waterlogged === 'true') this.flow?.releaseSource(j)
+      }
+    }
+  }
+  // Keep original indices for probes and replay. Disconnect both sides of
+  // every edge before queued power checks can read the removed source.
+  private removeBlock(i: number, detail: string, checkSupport = true) {
+    this.removedBlocks++
+    if (this.resolvingBlast) this.onBlastRemoval?.(this.cells[i].pos)
+    const c = this.cells[i]
+    const task = this.events.cancel(i)
+    this.micro?.schedule(task, 'cancel', ' · 方块移除')
+    if (this.pistonChecks.delete(i)) this.micro?.block(i, 'cancel', '活塞被移除')
+    this.watchPower.delete(i)
+    this.blocked.delete(i)
+    this.burns.delete(i)
+    this.cartSignals.delete(i)
+    if (this.bud.has(i)) this.bud.set(i, { signal: 0, waiting: false })
+    if (this.kind[i] === 'hatch') this.trapdoorConnection(i, true)
+    if (c.analog !== undefined) this.updateComparators(i)
+    this.onWrite?.(i, this.power[i], 0, {}, detail)
+    this.relocate([i], () => {
+      c.hidden = true
+      this.power[i] = 0
+    })
+    if (c.waterSlot && this.hardened.has(i)) this.flow?.recycle(i)
+    if (c.stock && !this.transport) c.stock = { ...c.stock, items: [] }
+    if (c.stock || c.id === 'daylight_detector') this.transport?.detach(i)
+    if (checkSupport) this.detachUnsupported([c.pos])
+  }
+  private prime(i: number, inMotion: boolean, chain = false) {
+    if (!this.world || (!chain && !this.inputPower(i))) return false
+    if (!this.world.prime(this.cells[i].pos, chain)) {
       this.failedPrime = {
         count: (this.failedPrime?.count ?? 0) + 1,
         tick: this.tick,
         pos: [...this.cells[i].pos],
       }
       this.onWrite?.(i, 0, 0, {}, '已点燃 TNT 达到上限 · 未点燃')
-      return
+      return false
     }
-    this.onWrite?.(i, 0, 0, {}, inMotion ? '移动中点燃 · 保留移动副本' : 'TNT 点燃')
-    if (inMotion) this.moving.add(i)
-    else
-      this.relocate([i], () => {
-        this.cells[i].hidden = true
-      })
+    if (inMotion) {
+      this.onWrite?.(i, 0, 0, {}, '移动中点燃 · 保留移动副本')
+      // Priming removes the original immediately. Its neighbor updates can
+      // ignite the next powered TNT before the piston replaces that cell.
+      // Keep the captured payload for the moving copy.
+      this.moving.add(i)
+      this.notify(i, 'neighbors', true)
+    } else this.removeBlock(i, chain ? '爆炸连锁点燃 TNT' : 'TNT 点燃')
+    return true
   }
-  private movingUpdates(payload: number[], move: number) {
+  private explode(blast: Explosion, center: Vec) {
+    const targets = blast.targets(center, this.origin, this.cells, this.at, (i) =>
+      this.review('blastUnknown', i),
+    )
+    const impact = this.world!.impact(center)
+    this.resolvingBlast = true
+    this.drops?.beginBlast()
+    const before = this.removedBlocks
+    let chains = 0
+    for (const i of targets) {
+      const c = this.cells[i]
+      if (c.hidden) continue
+      const base = c.id === 'piston_head' ? this.near(i, this.facing[i] ^ 1) : -1
+      const pair = base >= 0 && this.cells[base].head === i ? base : c.head
+      if (
+        this.moving.has(i) ||
+        this.motions.has(i) ||
+        (pair !== undefined && this.motions.has(pair)) ||
+        c.id === 'moving_piston'
+      ) {
+        this.review('blastMoving', i)
+        continue
+      }
+      if (this.kind[i] === 'tnt') {
+        if (!this.prime(i, false, true)) continue
+        chains++
+      } else {
+        this.breakBlock(i, 'TNT 爆炸破坏', true)
+        if (pair !== undefined && !this.cells[pair].hidden) {
+          this.breakBlock(pair, '活塞结构被炸毁', true)
+        }
+      }
+      this.settle()
+    }
+    this.resolvingBlast = false
+    this.drops?.finishBlast()
+    const destroyed = this.removedBlocks - before
+    const prev = this.blasts
+    this.blasts = {
+      count: (prev?.count ?? 0) + 1,
+      destroyed: (prev?.destroyed ?? 0) + destroyed,
+      chains: (prev?.chains ?? 0) + chains,
+      pushed: (prev?.pushed ?? 0) + impact.pushed,
+      lost: (prev?.lost ?? 0) + impact.lost,
+      last: { tick: this.tick, center, destroyed },
+    }
+  }
+  // A temporary moving piston has no sturdy top. Replacing the support
+  // breaks floor coral, exposing air under the original carpet stack. Its
+  // drops coexist with the copies captured by the resolver before placement.
+  private movingCarpets(support: number, payload: number[]) {
+    let j = this.near(support, UP)
+    if (j < 0 || this.moving.has(j) || !floorCoral(this.cells[j].id)) return
+    while ((j = this.near(j, UP)) >= 0 && !this.moving.has(j) && isCarpet(this.cells[j].id)) {
+      if (!payload.includes(j)) break
+      this.drops!.break(this.cells[j], j)
+      this.onWrite?.(j, 0, 0, {}, '移动中失去支撑 · 保留地毯副本')
+    }
+  }
+  private movingUpdates(payload: number[], move: number, front: number) {
     // Piston placements snapshot the payload before replacing the original
     // blocks. During placement, an update can still reach the old TNT.
     const hasTnt = this.world && payload.some((j) => this.kind[j] === 'tnt')
-    if (!hasTnt && !payload.some((j) => this.kind[j] === 'observer' && this.power[j])) return
+    const carpets = this.drops && payload.some((j) => isCarpet(this.cells[j].id))
+    if (
+      !hasTnt &&
+      !carpets &&
+      !payload.some((j) => this.kind[j] === 'observer' && this.power[j])
+    )
+      return
     // Replace from the far end. A removed observer can update a note block
     // and an entire dust line before the piston reaches the original TNT.
     // Mask replaced cells from signal reads until relocate commits the move.
+    this.placingPayload = true
     for (const j of payload) {
       const old = this.near(j, move)
       if (old < 0 || !payload.includes(old)) continue
       this.moving.add(old)
+      if (carpets) this.movingCarpets(old, payload)
       // Removing a lit observer with a pending tick notifies its output
       // position and that position's neighbors, even when it is air.
       if (this.kind[old] === 'observer' && this.power[old] && this.events.has(old)) {
@@ -937,7 +1406,43 @@ export class Circuit {
         this.settle(payload)
       }
     }
+    // The extending head replaces the first block after the payload writes.
+    if (carpets && front >= 0) this.movingCarpets(front, payload)
+    // A slime branch can leave a powered observer's old position empty.
+    // Vacated positions are cleared after the moving copies are placed.
+    // Queue the old output notifications now, but resolve them only after
+    // relocate, when the original TNT in an adjacent branch is already gone.
+    for (const j of payload) {
+      if (
+        !this.moving.has(j) &&
+        this.kind[j] === 'observer' &&
+        this.power[j] &&
+        this.events.has(j)
+      )
+        this.notify(j, 'output')
+    }
     for (const j of payload) this.moving.delete(j)
+    this.placingPayload = false
+  }
+  private connections(i: number) {
+    if (i < 0 || this.moving.has(i)) return 0
+    const c = this.cells[i]
+    if (c.id === 'piston_head' && this.motions.has(this.near(i, this.facing[i] ^ 1))) return 0
+    if (this.motions.has(i) && !this.power[i]) return 0
+    return connectionMask(c, this.options.dataVersion)
+  }
+  // Placeholders have no sturdy sides, even when a push replaces glass
+  // with more glass. Only update faces touched by a real change. Rebuild a
+  // carried pane's own shape before its first notification at the new site.
+  private paneConnections(i: number, leaving?: number[]) {
+    const cell = this.cells[i]
+    const rebuild = !leaving && isPane(cell.id)
+    for (let d = 0; d < 4; d++) {
+      const j = this.near(i, d)
+      if (rebuild) cell.state[names[d]] = String(!!(this.connections(j) & (1 << (d ^ 1))))
+      if (j < 0 || !isPane(this.cells[j].id) || leaving?.includes(j)) continue
+      this.sideConnection(i, d, !leaving && !!(this.connections(i) & (1 << d)))
+    }
   }
   private trapdoorConnection(i: number, removing = false) {
     // An open trapdoor presents a full vertical face opposite its facing.
@@ -953,7 +1458,7 @@ export class Circuit {
     if (j < 0 || this.moving.has(j)) return
     const c = this.cells[j],
       face = names[dir ^ 1]
-    if (c.id === 'iron_bars' || c.id === 'glass_pane' || c.id.endsWith('_stained_glass_pane')) {
+    if (isPane(c.id)) {
       if (this.micro?.deep) this.micro.block(j, 'pp', '侧面连接检查', this.cells[i].pos)
       if ((c.state[face] === 'true') !== attached)
         this.write(
@@ -963,46 +1468,58 @@ export class Circuit {
           attached ? '侧面连接' : '侧面断开',
         )
     } else if (c.id.endsWith('_wall') && c.state[face] !== undefined) {
-      this.updateWall(j, face, attached, i)
+      this.updateWall(j, i, face, attached)
     }
   }
-  private updateWall(start: number, face: string, attached: boolean, source: number) {
+  private updateWall(start: number, source: number, face?: string, attached = false) {
     // The shape of each course depends on the bottom of the one above it.
     // Stop at the first unchanged wall, including on the falling edge.
     for (let j = start; j >= 0 && !this.moving.has(j); j = this.near(j, DOWN)) {
       const c = this.cells[j]
-      if (!c.id.endsWith('_wall')) break
+      if (c.hidden || !c.id.endsWith('_wall')) break
       const top = this.near(j, UP)
       if (this.micro?.deep)
         this.micro.block(j, 'pp', '墙体连接检查', this.cells[j === start ? source : top].pos)
       const wall = this.cells[top]?.id.endsWith('_wall') && !this.moving.has(top)
+      // A closed gate covers the wall's center, but not its side arms.
+      const gate =
+        this.kind[top] === 'gate' &&
+        !this.moving.has(top) &&
+        this.cells[top].state.open !== 'true'
       const covered =
         top >= 0 &&
         !this.moving.has(top) &&
         (this.conductor[top] ||
+          this.kind[top] === 'piston' ||
+          this.kind[top] === 'tnt' ||
           this.kind[top] === 'observer' ||
           this.cells[top].id.endsWith('glass'))
+      const exposed = this.kind[top] === 'piston' && this.power[top] ? this.facing[top] : -1
       const sides: Props = {}
       for (const key of names.slice(0, 4)) {
         const connected = j === start && key === face ? attached : c.state[key] !== 'none'
-        const high = covered || (wall && this.cells[top].state[key] !== 'none')
+        const high =
+          (covered && exposed !== DOWN && key !== names[exposed]) ||
+          (wall && this.cells[top].state[key] !== 'none')
         sides[key] = connected ? (high ? 'tall' : 'low') : 'none'
       }
       const { north, south, west, east } = sides
       const asymmetric =
         (north === 'none') !== (south === 'none') || (west === 'none') !== (east === 'none')
-      const tall = (north === 'tall' && south === 'tall') || (east === 'tall' && west === 'tall')
+      const tall =
+        (north === 'tall' && south === 'tall') || (east === 'tall' && west === 'tall')
       const post =
         (wall && this.cells[top].state.up === 'true') ||
         asymmetric ||
         [north, south, east, west].every((v) => v === 'none') ||
-        (!tall && covered)
+        (!tall && (covered || gate))
       sides.up = String(post)
       if (Object.keys(sides).every((key) => sides[key] === c.state[key])) break
       this.write(j, this.power[j], sides, '墙体连接更新')
     }
   }
   private baseConnections(i: number, retracted: boolean) {
+    if (this.hasWalls) this.updateWall(this.near(i, DOWN), i)
     for (let d = 0; d < 4; d++) {
       if (d !== (this.facing[i] ^ 1)) this.sideConnection(i, d, retracted)
     }
@@ -1015,22 +1532,40 @@ export class Circuit {
       move = extend ? dir : dir ^ 1
     const plan = this.resolvePiston(i, extend)
     if (plan.blocked) return this.obstruction(i, plan.blocker)
-    if (plan.breakBoxes) {
+    if (!dropped && plan.breakBoxes) {
       const ids = plan.breakBoxes
-      if (!this.transport?.breakBoxes(ids)) return this.obstruction(i, undefined, true)
+      if (this.noDrops) {
+        for (const j of ids) {
+          delete this.cells[j].deployed
+          if (this.transport) this.transport.detach(j)
+          else if (this.cells[j].stock)
+            this.cells[j].stock = { ...this.cells[j].stock!, items: [] }
+          this.onWrite?.(j, 0, 0, {}, '活塞破盒 · 已关闭破坏掉落')
+        }
+      } else if (!this.transport?.breakBoxes(ids)) return this.obstruction(i, undefined, true)
       this.relocate(ids, () => {
         for (const j of ids) this.cells[j].hidden = true
       })
     }
+    if (!dropped && plan.fragile) for (const j of plan.fragile) this.breakBlock(j, '活塞挤压')
+    if (!dropped && plan.displaceFluids) {
+      const ids = plan.displaceFluids
+      this.relocate(ids, () => {
+        for (const j of ids) {
+          this.cells[j].hidden = true
+          this.onWrite?.(j, 0, 0, {}, '活塞挤出液体')
+        }
+      })
+    }
     this.blocked.delete(i)
     const payload = dropped ? [] : plan.payload
-    this.movingUpdates(payload, move)
+    this.movingUpdates(payload, move, extend ? this.near(i, dir) : -1)
     this.events.relocate(
       payload,
       (j) => {
-        if (this.kind[j] !== 'observer') return -1
+        if (this.kind[j] !== 'observer' && this.kind[j] !== 'composter') return -1
         const next = this.near(j, move ^ 1)
-        return this.kind[next] === 'observer' && payload.includes(next) ? next : -1
+        return this.kind[next] === this.kind[j] && payload.includes(next) ? next : -1
       },
       this.micro ? (e) => this.micro!.schedule(e, 'cancel', ' · 方块移走') : undefined,
     )
@@ -1041,7 +1576,15 @@ export class Circuit {
     }
     const front = extend && cell.id === 'sticky_piston' ? this.near(i, dir) : -1
     const wetFront = this.cells[front]?.state.waterlogged === 'true' ? front : undefined
-    const motion = { base: i, status, payload, head, move, wetFront, cause: this.micro?.current }
+    const motion = {
+      base: i,
+      status,
+      payload,
+      head,
+      move,
+      wetFront,
+      cause: this.micro?.current,
+    }
     this.motions.set(i, motion)
     this.motionOrder.add(motion)
     const detail =
@@ -1068,6 +1611,7 @@ export class Circuit {
     }
     // The moved row notifies its old positions before the head notifies its
     // neighbors. This order determines which QC requests enter the BE queue first.
+    const vacated = payload.map((j) => this.cells[j].pos)
     this.relocate(
       [...payload, head],
       () => {
@@ -1082,8 +1626,6 @@ export class Circuit {
           if (this.pistonChecks.delete(j)) this.micro?.block(j, 'cancel', '活塞被移走')
           this.cells[j].pos = shift(this.cells[j].pos, move)
           if (this.cells[j].state.waterlogged === 'true') {
-            const canceled = this.waterTicks.cancel(j)
-            this.micro?.schedule(canceled, 'cancel', ' · 水源移走')
             this.cells[j].state.waterlogged = 'false'
           }
           this.offsets.set(j, shift([0, 0, 0], move, -1))
@@ -1091,6 +1633,7 @@ export class Circuit {
       },
       plan.silentHead && !dropped ? head : -1,
     )
+    this.detachUnsupported(vacated)
     for (const j of payload) this.queueWater(j)
     if (extend) {
       // Java moves the payload before marking the base extended. Moving its
@@ -1174,9 +1717,17 @@ export class Circuit {
     for (const j of payload) {
       if (!forced) this.motionTicker(j, '被推方块 · 到位')
       this.moving.delete(j)
-      const wires = new Set<number>()
-      this.dustNeighbors(j, wires)
-      for (const wire of wires) this.connectDust(wire)
+      if (this.hasWalls) this.updateWall(this.near(j, DOWN), j)
+      if (this.hasPanes) this.paneConnections(j)
+      if (this.kind[j] === 'note') this.cells[j].state.instrument = this.instrument(j)
+      this.sky = undefined
+      // ObserverBlock.onPlace clears a carried active pulse with
+      // UPDATE_KNOWN_SHAPE. The neighboring wire keeps its saved outline.
+      if (!(this.kind[j] === 'observer' && this.power[j] && !this.events.has(j))) {
+        const wires = new Set<number>()
+        this.dustNeighbors(j, wires)
+        for (const wire of wires) this.connectDust(wire)
+      }
       this.micro?.block(
         j,
         'move',
@@ -1192,9 +1743,13 @@ export class Circuit {
         if (this.power[j]) this.write(j, 0, { powered: 'false' })
         else this.schedule(j, 2, 'rise')
       }
-      if (this.kind[j] === 'detector' && this.power[j] && this.world) this.schedule(j, 20, 'sensor')
+      if (this.kind[j] === 'composter' && this.power[j] === 7) this.schedule(j, 20, 'compost')
+      if (this.kind[j] === 'detector' && this.power[j] && this.world)
+        this.schedule(j, 20, 'sensor')
+      this.checkGravity(j)
       if (this.kind[j] === 'track') this.alignTrack(j, true)
-      if (this.cells[j].state.waterlogged === 'false') this.queueWater(j)
+      if (this.flow) this.touchWater(j)
+      else if (this.cells[j].state.waterlogged === 'false') this.queueWater(j)
       this.enqueue(j)
       this.notify(j)
       this.settle()
@@ -1264,13 +1819,16 @@ export class Circuit {
     this.stage(prior)
     if (this.micro) this.micro.current = parent
   }
+  private canMove(m: Motion) {
+    return (
+      (m.base < 0 || this.canTick(m.base)) &&
+      (m.head < 0 || m.status.action !== 'extend' || this.canTick(m.head)) &&
+      m.payload.every(this.canTick)
+    )
+  }
   private advanceMotion(i: number, m: Motion) {
     // Keep a moving assembly together when a participating chunk pauses.
-    if (
-      (i >= 0 && !this.canTick(i)) ||
-      (m.head >= 0 && m.status.action === 'extend' && !this.canTick(m.head)) ||
-      m.payload.some((j) => !this.canTick(j))
-    ) {
+    if (!this.canMove(m)) {
       m.status.until++
       if (i >= 0) this.changed.add(i)
       return
@@ -1312,7 +1870,8 @@ export class Circuit {
       }
       if (++count > 2000000) throw Error('单刻更新过多，请重置或缩小投影。')
       if (i < 0) {
-        if (!this.moving.has(~i) && !this.power[~i]) this.schedule(~i, 2, 'rise')
+        if (!this.cells[~i].hidden && !this.moving.has(~i) && !this.power[~i])
+          this.schedule(~i, 2, 'rise')
         continue
       }
       this.queued[i] = 0
@@ -1326,7 +1885,8 @@ export class Circuit {
         // A saved latch can disagree with direct power as well as QC power.
         // Only a real update (or an explicit placement refresh) should wake it.
         const latch = k === 'piston' ? s.extended : s.triggered
-        if (this.initializing && (signal !== 2 || latch === 'true' || latch === 'false')) continue
+        if (this.initializing && (signal !== 2 || latch === 'true' || latch === 'false'))
+          continue
         if (k === 'dispenser') {
           if (!!signal !== on) {
             this.write(
@@ -1412,10 +1972,16 @@ export class Circuit {
       } else if (k === 'lamp') {
         if (this.inputPower(i)) this.write(i, 15, { lit: 'true' })
         else if (on) this.schedule(i, 4, 'fall')
-      } else if (k === 'bulb' || k === 'note' || k === 'hatch' || k === 'gate') {
+      } else if (
+        k === 'bulb' ||
+        k === 'note' ||
+        k === 'hatch' ||
+        k === 'gate' ||
+        k === 'bell'
+      ) {
         if (
           this.initializing &&
-          (k === 'hatch' || k === 'note') &&
+          (k === 'hatch' || k === 'note' || k === 'bell') &&
           (s.powered === 'true' || s.powered === 'false')
         )
           continue
@@ -1434,13 +2000,102 @@ export class Circuit {
     }
     if (this.micro) this.micro.current = parent
   }
-  // Only model local source formation in a moved, waterloggable block.
-  // The fluid tick belongs to the neighboring source, not the moving block
-  // or a detector rail's independent cart recheck.
+  private scheduleFlow(i: number, react = false) {
+    if (i < 0 || this.moving.has(i)) return
+    const delay = fluidDelay(this.cells[i])
+    if (!delay || (react && this.flow!.react(i))) return
+    const task = this.waterTicks.add(this.tick + delay, i, 'flow')
+    this.micro?.schedule(task, 'queue')
+  }
+  private touchWater(i: number, leaving = false) {
+    if (leaving || !fluidDelay(this.cells[i])) {
+      const task = this.waterTicks.cancel(i)
+      this.micro?.schedule(task, 'cancel', ' · 流体已移走')
+    } else this.scheduleFlow(i, true)
+    const c = this.cells[i]
+    const reacts = !leaving && (!!fluidDelay(c) || c.id === 'blue_ice' || c.id === 'soul_soil')
+    for (const d of shapeOrder) this.scheduleFlow(this.near(i, d), reacts)
+  }
+  private formBlock(source: number, product: Product, i: number) {
+    const cell = this.cells[i]
+    this.relocate(
+      source === i ? [i] : [source, i],
+      () => {
+        if (source !== i) {
+          this.cells[source].hidden = true
+          cell.pos = this.cells[source].pos
+          cell.hidden = false
+        }
+        cell.id = product
+        cell.state =
+          product === 'basalt' ? { axis: 'y' } : product === 'brittle_ice' ? { age: '0' } : {}
+        this.hardened.add(i)
+        this.conductor[i] = Number(conducts(cell))
+        this.onWrite?.(i, 0, 0, cell.state, '流体凝固 · ' + product)
+      },
+      source,
+    )
+  }
+  private changeFluid(i: number, pos: Vec, level: number, fluid: Fluid, slow = false) {
+    const c = this.cells[i]
+    const lava = fluid === 'lava'
+    if (!c.hidden && level >= 0) {
+      if (slow) {
+        const task = this.waterTicks.add(this.tick + 120, i, 'flow')
+        this.micro?.schedule(task, 'queue')
+      }
+      if (c.id === fluid)
+        this.write(
+          i,
+          0,
+          { level: String(level) },
+          lava ? '熔岩液位变化' : level ? '水位变化' : '形成水源',
+        )
+      else this.write(i, this.power[i], { waterlogged: 'true' }, '方块重新含水')
+      return
+    }
+    this.relocate([i], () => {
+      c.pos = pos
+      c.hidden = level < 0
+      if (level >= 0) {
+        c.id = fluid
+        c.state = { level: String(level) }
+        this.hardened.delete(i)
+        this.conductor[i] = 0
+      }
+      this.onWrite?.(
+        i,
+        0,
+        0,
+        level < 0 ? {} : { level: String(level) },
+        lava
+          ? level < 0
+            ? '熔岩消退'
+            : '熔岩扩散'
+          : level < 0
+            ? '水流消退'
+            : level === 8
+              ? '落水'
+              : level
+                ? '水流扩散'
+                : '形成水源',
+      )
+    })
+  }
   private blocksWater(i: number, d: number) {
     const c = this.cells[i]
+    // Waterlogged leaves have a full collision cube on all six sides.
+    if (this.kind[i] === 'leaves') return true
+    if (this.flow && d >= 4) {
+      if (c.id.endsWith('_trapdoor') && c.state.open !== 'true')
+        return d === (c.state.half === 'top' ? UP : DOWN)
+      if (c.id.endsWith('_slab') && c.state.type !== 'double')
+        return d === (c.state.type === 'top' ? UP : DOWN)
+      if (c.id.endsWith('_stairs')) return d === (c.state.half === 'top' ? UP : DOWN)
+    }
     if (c.id.endsWith('_trapdoor')) return c.state.open === 'true' && d === (this.facing[i] ^ 1)
-    if (c.id.endsWith('_stairs')) return d === this.facing[i] && !c.state.shape?.startsWith('outer')
+    if (c.id.endsWith('_stairs'))
+      return d === this.facing[i] && !c.state.shape?.startsWith('outer')
     return c.id.endsWith('_slab') && c.state.type === 'double'
   }
   private refillSources(i: number) {
@@ -1462,6 +2117,7 @@ export class Circuit {
     return sources
   }
   private queueWater(i: number) {
+    if (this.flow) return
     if (this.cells[i].state.waterlogged === undefined || !wetPayload(this.cells[i].id)) return
     const sources = this.refillSources(i)
     if (sources.length >= 2)
@@ -1481,11 +2137,72 @@ export class Circuit {
         this.write(j, this.power[j], { waterlogged: 'true' }, '方块重新含水')
     }
   }
+  private leafDistance(i: number) {
+    if (i < 0 || this.moving.has(i)) return 7
+    if (this.table.leafSupport.has(this.cells[i].id)) return 0
+    return this.table.leaves.has(this.cells[i].id) ? this.power[i] : 7
+  }
+  private checkDistance(i: number, neighbor?: number) {
+    if (this.kind[i] === 'scaffold') this.schedule(i, 1, 'scaffold')
+    if (this.kind[i] !== 'leaves' || !this.table.leaves.has(this.cells[i].id)) return
+    if (neighbor !== undefined) {
+      const next = this.leafDistance(neighbor) + 1
+      // Before 26.4 only an unchanged direct log edge skipped the tick.
+      if (this.power[i] === next && (next === 1 || this.table.version >= 5136)) return
+    }
+    this.schedule(i, 1, 'leaves')
+  }
+  private updateLeaves(i: number) {
+    let distance = 7
+    for (let d = 0; d < 6 && distance > 1; d++)
+      distance = Math.min(distance, this.leafDistance(this.near(i, d)) + 1)
+    if (this.power[i] !== distance)
+      this.write(i, distance, { distance: String(distance) }, '树叶距离变化')
+  }
+  private scaffold(i: number) {
+    const c = this.cells[i]
+    const below = this.near(i, DOWN)
+    const lower = this.cells[below]
+    const stacked = lower?.id === 'scaffolding'
+    let distance = stacked
+      ? Number(lower.state.distance ?? 7)
+      : this.connections(below) & (1 << UP)
+        ? 0
+        : 7
+    for (let d = 0; d < 4 && distance > 1; d++) {
+      const neighbor = this.cells[this.near(i, d)]
+      if (neighbor?.id === 'scaffolding')
+        distance = Math.min(distance, Number(neighbor.state.distance ?? 7) + 1)
+    }
+    if (distance === 7) {
+      if (c.state.distance !== '7') this.breakBlock(i, '脚手架失去支撑')
+      else if (this.world?.gravity) {
+        if (!this.world.fall(i)) return this.review('gravityLimit', i)
+        this.removeBlock(i, '脚手架开始下落')
+      }
+      if (c.hidden && c.state.waterlogged === 'true') this.flow?.releaseSource(i)
+      return
+    }
+    const bottom = String(distance > 0 && !stacked)
+    if (c.state.distance === String(distance) && c.state.bottom === bottom) return
+    // onPlace schedules another check even when only the distance changed.
+    this.schedule(i, 1, 'scaffold')
+    this.write(i, distance, { distance: String(distance), bottom }, '脚手架支撑变化')
+  }
   private fire({ i, action }: Scheduled) {
     // A scheduled observer tick cannot toggle a moving placeholder.
-    if (this.moving.has(i)) return
+    if (this.moving.has(i) || this.cells[i].hidden) return
     const k = this.kind[i]
-    if (action === 'sensor') {
+    if (action === 'leaves') this.updateLeaves(i)
+    else if (action === 'scaffold') this.scaffold(i)
+    else if (action === 'gravity') {
+      const c = this.cells[i]
+      if (!gravityBlock(c.id) || !replaces(this.cells[this.near(i, DOWN)])) return
+      if (!this.world?.fall(i)) return this.review('gravityLimit', i)
+      this.removeBlock(i, '失去支撑 · 开始下落')
+    } else if (action === 'compost') {
+      if (k === 'composter' && this.power[i] === 7) this.compost(i, 8)
+    } else if (action === 'sensor') {
       this.contacts ??= this.world?.contacts()
       this.sensor(i, this.contacts?.get(i) ?? 0)
     } else if (action === 'dispense') {
@@ -1528,6 +2245,56 @@ export class Circuit {
       if (on) this.schedule(i, 2, 'fall')
     }
   }
+  private makeWorld(bodies: BodySpec[]) {
+    const o = this.options
+    return new MotionWorld(
+      bodies,
+      this.cells,
+      this.at,
+      this.offsets,
+      this.chunks,
+      o.legacyThrow,
+      o.fixedHitMargin,
+      o.legacyItemDrag ? 0.98 : Math.fround(0.98),
+      o.projectileVersion ?? o.dataVersion,
+      o.dataVersion,
+      o.seed,
+    )
+  }
+  throwPearl(player: PearlThrow) {
+    if (this.options.physics === false) throw Error('投珠需要开启实体运动')
+    const shot = pearlShot(
+      player,
+      this.options.projectileVersion ?? this.options.dataVersion ?? 0,
+      ((this.options.seed ?? defaultSeed) + this.throws) >>> 0,
+    )
+    // A static projection may have released its spatial index. Build these
+    // only at first use, without charging every small circuit for entities.
+    if (!this.world) {
+      if (!this.index.size) this.index = new BlockIndex(this.cells)
+      this.world = this.makeWorld([])
+      this.world.micro = this.micro
+      for (const [base, m] of this.motions)
+        if (m.status.action !== 'extend')
+          this.world.retract(base, m.head, m.status.until > this.tick + 1 ? 0.5 : 1)
+    }
+    this.stage('input')
+    const index = this.world.throwPearl(shot)
+    this.throws++
+    return index
+  }
+  applyAction(action: SimulationAction) {
+    switch (action.type) {
+      case 'throwPearl':
+        return this.throwPearl(action.player)
+      case 'input':
+        return this.input(action.index, action.control, action.value)
+      case 'launch':
+        return this.launch(action.index, action.velocity)
+      case 'chunks':
+        return this.setChunks(action.chunks)
+    }
+  }
   launch(index: number, velocity: Vec) {
     this.stage('input')
     this.world?.launch(index, velocity)
@@ -1557,7 +2324,7 @@ export class Circuit {
     this.settle()
   }
   private advanceEntities() {
-    if (!this.world) return
+    if (!this.world?.active) return
     this.world.step(
       (i, signal) => {
         if (this.events.has(i)) return
@@ -1568,14 +2335,16 @@ export class Circuit {
       this.transport ? (cart) => this.transport!.collect(cart) : undefined,
       this.plateContact,
       (kind, body) => this.review(kind, body.index, body.pos, body.item?.id ?? body.id),
+      this.tick,
     )
     this.transport?.finishEntities()
     this.cartSignals = this.world.detectorSignals()
     this.settle()
   }
   private daylight(i: number) {
-    const roof = this.near(i, UP)
-    const shade = roof >= 0 && this.conductor[roof] && !this.moving.has(roof) ? 1 : 0
+    this.sky ??= new NoonLight(this.cells, this.conductor, this.moving)
+    if (this.cells[i].hidden) return
+    const shade = this.sky.shade(i, this.cells[i].pos)
     this.setSource(i, this.cells[i].state.inverted === 'true' ? shade : 15 - shade)
     this.settle()
   }
@@ -1600,7 +2369,8 @@ export class Circuit {
       if (this.waterTicks.size)
         for (const event of this.waterTicks.take(this.tick, this.canTick)) {
           this.micro?.schedule(event, 'fire')
-          this.refillFrom(event.i)
+          if (this.flow) this.flow.tick(event.i)
+          else this.refillFrom(event.i)
           this.settle()
         }
       this.pistonEvents()
@@ -1650,15 +2420,24 @@ export class Circuit {
     const pending = control === 'pulse' ? this.pistonChecks : undefined
     if (pending) this.pistonChecks = new Map()
     if (control === 'update' || control === 'neighbors') {
-      if (control === 'update') this.enqueue(i, true)
-      else for (const d of neighborOrder) this.enqueue(this.near(i, d), true, i)
+      if (control === 'update') {
+        this.checkDistance(i)
+        this.checkGravity(i)
+        this.enqueue(i, true)
+      } else
+        for (const d of neighborOrder) {
+          this.checkGravity(this.near(i, d))
+          this.enqueue(this.near(i, d), true, i)
+        }
     } else if (k === 'hatch' && control === 'toggle' && isInput(k, this.cells[i].id)) {
       this.write(i, this.power[i], { open: String(s.open !== 'true') })
     } else if (k === 'gate') {
       const open = s.open !== 'true'
       this.write(i, open ? 15 : 0, { open: String(open) })
     } else if (k === 'note') {
-      this.write(i, this.power[i], { note: String(((Number(s.note) || 0) + 1) % 25) })
+      this.write(i, this.power[i], {
+        note: String(((Number(s.note) || 0) + 1) % 25),
+      })
     } else if (k === 'observer') {
       if (!this.power[i]) this.schedule(i, 2, 'rise')
     } else if (k === 'button' || k === 'lever' || k === 'plate' || k === 'analog') {
@@ -1692,10 +2471,14 @@ export class Circuit {
           )
       }
     } else if (k === 'repeater' && control === 'cycle') {
-      this.write(i, this.power[i], { delay: String(((this.delay(i) / 2) % 4) + 1) })
+      this.write(i, this.power[i], {
+        delay: String(((this.delay(i) / 2) % 4) + 1),
+      })
       this.enqueue(i)
     } else if (k === 'comparator' && control === 'cycle') {
-      this.write(i, this.power[i], { mode: s.mode === 'subtract' ? 'compare' : 'subtract' })
+      this.write(i, this.power[i], {
+        mode: s.mode === 'subtract' ? 'compare' : 'subtract',
+      })
       this.enqueue(i)
     }
     this.settle()
@@ -1708,6 +2491,30 @@ export class Circuit {
   }
   scheduledTicks() {
     return { block: this.events.entries(), fluid: this.waterTicks.entries() }
+  }
+  // Only advance the live worker when an event is guaranteed. An entity,
+  // hopper or daylight detector can act without any pending scheduled ticks.
+  get musicLookahead() {
+    return this.transport?.musicLookahead() ?? 0
+  }
+  eventSearch(through: number) {
+    if (
+      this.events.runnable(through, this.canTick) ||
+      this.waterTicks.runnable(through, this.canTick)
+    )
+      return 'live'
+    for (const i of this.pistonChecks.keys()) if (this.canTick(i)) return 'live'
+    for (const m of this.motionOrder)
+      if (m.status.until <= through && this.canMove(m)) return 'live'
+    return this.world?.active || this.transport?.active || this.detectors.length || this.pending
+      ? 'preview'
+      : 'idle'
+  }
+  get movingPistons() {
+    return this.motionOrder.size
+  }
+  get pending() {
+    return this.events.size + this.waterTicks.size + this.pistonChecks.size + this.movingPistons
   }
   entityReadings() {
     return this.world?.entityReadings() ?? []
@@ -1724,7 +2531,10 @@ export class Circuit {
     return {
       rewired: this.rewired,
       unpowered: this.cells.flatMap((c, i) =>
-        this.kind[i] === 'repeater' && this.power[i] && c.state.locked !== 'true' && !this.rear(i)
+        this.kind[i] === 'repeater' &&
+        this.power[i] &&
+        c.state.locked !== 'true' &&
+        !this.rear(i)
           ? [i]
           : [],
       ),
@@ -1736,6 +2546,7 @@ export class Circuit {
       (index): Change => ({
         index,
         state: { ...this.cells[index].state },
+        ...(this.hardened.has(index) ? { hardened: this.cells[index].id } : {}),
         ...(this.cells[index].deployed ? { boxId: this.cells[index].id } : {}),
         ...(this.cells[index].id === 'water' || this.cells[index].id === 'lava'
           ? { fluidId: this.cells[index].id }
@@ -1752,7 +2563,12 @@ export class Circuit {
                 (this.pistonChecks.has(index)
                   ? { action: 'queued', count: 0, until: this.tick + 1 }
                   : this.blocked.has(index)
-                    ? { action: 'blocked', count: 0, until: 0, reason: this.blocked.get(index) }
+                    ? {
+                        action: 'blocked',
+                        count: 0,
+                        until: 0,
+                        reason: this.blocked.get(index),
+                      }
                     : undefined),
             }
           : {}),
@@ -1762,12 +2578,14 @@ export class Circuit {
     return {
       tick: this.tick,
       ...(reset ? { initialChecks: checks ?? this.initialChecks() } : {}),
-      pending:
-        this.events.size + this.waterTicks.size + this.pistonChecks.size + this.motionOrder.size,
+      pending: this.pending,
+      ...(this.blasts ? { blasts: this.blasts } : {}),
       entities: this.world?.changes(),
       inventories: this.transport?.changes(),
       totals: this.transport ? { ...this.transport.totals } : undefined,
-      capacity: this.world ? { ...this.world.usage(), failedPrime: this.failedPrime } : undefined,
+      capacity: this.world
+        ? { ...this.world.usage(), failedPrime: this.failedPrime }
+        : undefined,
       ...(this.reviews.size ? { reviews: [...this.reviews.values()] } : {}),
       changes,
       reset,

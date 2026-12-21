@@ -1,4 +1,5 @@
 import { inventory, simple, type Part, type Item, type Vec } from './litematic.ts'
+import { mechanics, songOf } from './vanilla.ts'
 import { isStorage } from './models.ts'
 
 export const directions: Record<string, Vec> = {
@@ -34,6 +35,7 @@ export function output(p: Part) {
 // Vanilla omits the empty Items list for shulker block entities. Recognize
 // only the minimal, typed block entity, never a missing tag or a loot table.
 export const known = (p: Part) =>
+  (p.id === 'minecraft:jukebox' && (p.items.length === 1 || p.state.has_record === 'false')) ||
   Array.isArray(p.nbt?.Items) ||
   Array.isArray(p.nbt?.items) ||
   (p.kind === 'block' &&
@@ -50,11 +52,21 @@ export function nested(it: Item) {
     it.data.tag?.BlockEntityTag ?? it.data.components?.['minecraft:block_entity_data'],
   )
 }
+// A full hopper can retry the same stack thousands of times. Components are
+// per stack, but the fallback classification depends only on the item id.
+const stackLimits = new Map<string, number>()
 export function capacity(it: Item) {
   const size = Number(it.data.components?.['minecraft:max_stack_size'])
   if (Number.isInteger(size) && size > 0 && size <= 99) return size
-  const id = simple(it.id)
+  const saved = stackLimits.get(it.id)
+  if (saved !== undefined) return saved
   if (!it.id.startsWith('minecraft:')) return 64
+  const limit = defaultLimit(simple(it.id))
+  // Bound storage even for a succession of untrusted projections.
+  if (stackLimits.size < 2048 && it.id.length <= 128) stackLimits.set(it.id, limit)
+  return limit
+}
+function defaultLimit(id: string) {
   if (
     /^(ender_pearl|egg|blue_egg|brown_egg|snowball|bucket|honey_bottle|armor_stand|written_book|.*_sign|.*_banner)$/.test(
       id,
@@ -74,12 +86,14 @@ export function slotCount(k: string) {
   if (['crafter', 'dispenser', 'dropper'].includes(k)) return 9
   if (['furnace', 'blast_furnace', 'smoker'].includes(k)) return 3
   if (k === 'chiseled_bookshelf') return 6
-  if (k === 'decorated_pot') return 1
+  if (k === 'decorated_pot' || k === 'jukebox') return 1
   return 27
 }
-export function measure(p: Part, other?: Part) {
+export function measure(p: Part, other?: Part, version = p.dataVersion) {
   const k = simple(p.id),
-    double = ['chest', 'trapped_chest'].includes(k) && ['left', 'right'].includes(p.state.type)
+    double =
+      (k.endsWith('copper_chest') || ['chest', 'trapped_chest'].includes(k)) &&
+      ['left', 'right'].includes(p.state.type)
   // Java's double container starts with ChestType.RIGHT, whichever side was picked.
   const pair = double && other ? (p.state.type === 'left' ? [other, p] : [p, other]) : [p]
   const complete = pair.every(known) && (!double || pair.length === 2)
@@ -90,7 +104,9 @@ export function measure(p: Part, other?: Part) {
   )
   const fill = items.reduce((s, t) => s + t.count / capacity(t), 0) / size
   let signal: number | undefined
-  if (k === 'chiseled_bookshelf') {
+  if (k === 'jukebox')
+    signal = items[0] ? songOf(items[0], mechanics(version))?.signal : complete ? 0 : undefined
+  else if (k === 'chiseled_bookshelf') {
     const last = p.nbt?.last_interacted_slot
     if (Number.isInteger(last)) signal = last + 1
   } else if (complete) {
@@ -133,7 +149,7 @@ export function network(parts: Part[]) {
     if (p.items.some((i) => i.count > capacity(i) || i.slot < 0 || i.slot >= slotCount(k)))
       warnings.push({ p, text: '数量或槽位超出常用范围，请复核' })
     if (
-      ['chest', 'trapped_chest'].includes(k) &&
+      (k.endsWith('copper_chest') || ['chest', 'trapped_chest'].includes(k)) &&
       ['left', 'right'].includes(s.type) &&
       directions[s.facing]
     ) {

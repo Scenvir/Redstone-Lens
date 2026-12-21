@@ -7,6 +7,7 @@ import { assemble, bounds, center, clear, type Filters } from './mesh'
 import type { Part, Scene, Vec } from './litematic'
 import { simple, signLines } from './litematic'
 import { addLayers } from './layers'
+import { pearlTrailLimit } from './motion'
 import { isStorage } from './models'
 import { LiveMesh } from './live-mesh'
 import { EditMesh } from './edit-mesh'
@@ -61,6 +62,7 @@ export function download(blob: Blob, name: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
+const minZoom = 0.05
 export type EditHit = { part?: Part; pos: Vec; adjacent: Vec }
 export class Stage {
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
@@ -269,6 +271,45 @@ export class Stage {
   private followers = new Map<Part, () => void>()
   private itemIcons = new WeakMap<Part, string>()
   private selected?: Part
+  // A single reusable overlay follows the selected pearl, including when seeking.
+  private trailVertices = new T.BufferAttribute(new Float32Array(pearlTrailLimit * 3), 3)
+  private trail = new T.BufferGeometry().setAttribute('position', this.trailVertices)
+  fitTrail(p: Part) {
+    const points = p.pearlTrail
+    if (!points || points.length < 2 || this.animating) return
+    this.flight.exit()
+    // Fit the projected points in the current view. The shot can be much
+    // longer than the schematic, including along the camera's depth axis.
+    const camera = this.cam
+    const inverse = camera.quaternion.clone().invert()
+    const box = new T.Box3()
+    const point = new T.Vector3()
+    for (const pos of points) {
+      this.depthBounds.expandByPoint(point.fromArray(pos))
+      box.expandByPoint(point.applyQuaternion(inverse))
+    }
+    const size = box.getSize(point)
+    const zoom = Math.min(
+      this.controls.maxZoom,
+      (camera.right - camera.left) / Math.max(6, size.x * 1.25),
+      (camera.top - camera.bottom) / Math.max(6, size.y * 1.35),
+    )
+    this.controls.minZoom = Math.min(minZoom, zoom)
+    camera.zoom = zoom
+    const target = box.getCenter(this.controls.target).applyQuaternion(camera.quaternion)
+    const distance = Math.max(this.span.length() * 2, size.length()) + 8
+    camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion).add(target)
+    camera.updateProjectionMatrix()
+    this.controls.update()
+    this.render()
+  }
+  private showTrail(p?: Part) {
+    const points = p?.pearlTrail
+    this.trail.setDrawRange(0, points?.length ?? 0)
+    if (!points) return
+    for (let i = 0; i < points.length; i++) this.trailVertices.setXYZ(i, ...points[i])
+    this.trailVertices.needsUpdate = true
+  }
   private chunkLayer = new ChunkOverlay(tag)
   private map?: ChunkMap
   private detachMap?: () => void
@@ -416,6 +457,30 @@ export class Stage {
       this.destination,
       ...this.selectionBoxes,
     )
+    this.trail.setDrawRange(0, 0)
+    const line = new T.Line(
+      this.trail,
+      new T.LineBasicMaterial({
+        color: 0x007e79,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+      }),
+    )
+    const dots = new T.Points(
+      this.trail,
+      new T.PointsMaterial({
+        color: 0x007e79,
+        size: 5,
+        sizeAttenuation: false,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+      }),
+    )
+    line.frustumCulled = dots.frustumCulled = false
+    line.renderOrder = dots.renderOrder = 8
+    this.scene.add(line, dots)
     this.scene.add(this.chunkLayer.base, this.chunkLayer.highlight)
     this.highlight.visible = false
     this.highlight.renderOrder = 10
@@ -436,7 +501,7 @@ export class Stage {
     canvas.addEventListener('auxclick', (e) => {
       if (e.button === 1) e.preventDefault()
     })
-    this.controls.minZoom = 0.05
+    this.controls.minZoom = minZoom
     this.controls.maxZoom = 120
     this.controls.addEventListener('change', () => this.render())
     this.resize = new ResizeObserver(() => this.layout())
@@ -762,6 +827,7 @@ export class Stage {
       .normalize()
       .multiplyScalar(this.span.length() * 2 + 8)
       .add(this.home)
+    this.controls.minZoom = minZoom
     this.cam.zoom = 1
     this.controls.update()
     this.layout()
@@ -781,6 +847,7 @@ export class Stage {
     this.clearStaticMesh()
     clear(this.extras)
     this.highlight.visible = false
+    this.showTrail()
     this.renderer.clear()
   }
   refresh(data: Scene, parts: Part[], net: Network) {
@@ -789,6 +856,7 @@ export class Stage {
     this.live.update(parts, filters)
     if (this.selected && parts.includes(this.selected)) {
       this.highlight.visible = included(this.selected, filters)
+      this.showTrail(this.highlight.visible ? this.selected : undefined)
       this.highlight.box.copy(bounds(this.selected)).expandByScalar(0.035)
     }
     let redraw = false
@@ -1028,6 +1096,7 @@ export class Stage {
   mark(p?: Part, focus = false) {
     if (!p && !this.selected && !this.highlight.visible) return
     this.selected = p
+    this.showTrail(p)
     this.highlight.visible = !!p
     if (p) {
       this.highlight.box.copy(bounds(p)).expandByScalar(0.035)
@@ -1057,6 +1126,7 @@ export class Stage {
       target = this.controls.target.clone(),
       zoom = this.cam.zoom
     const show = this.highlight.visible
+    this.showTrail()
     this.chunkLayer.highlight.visible = false
     this.highlight.visible = false
     this.destination.visible = false
@@ -1109,6 +1179,7 @@ export class Stage {
       }
     } finally {
       this.highlight.visible = show
+      this.showTrail(show ? this.selected : undefined)
       this.chunkLayer.highlight.visible = true
       this.cam.position.copy(pos)
       this.cam.zoom = zoom

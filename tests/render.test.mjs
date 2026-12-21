@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Group, Raycaster, Vector3 } from 'three'
 import { assemble, clear, included, waterGrid } from '../src/mesh.ts'
 import { validPng, sceneIcons } from '../src/assets.ts'
+import { color, names } from '../src/models.ts'
 
 const block = (id, pos, state = {}) => ({
   kind: 'block',
@@ -12,6 +13,53 @@ const block = (id, pos, state = {}) => ({
   items: [],
 })
 const all = { lo: [-5, -5, -5], hi: [5, 5, 5] }
+
+test('fallback production materials distinguish all concrete, powder and carpet colours', () => {
+  const products = Object.keys(names).filter((id) => id.endsWith('_concrete'))
+  assert.equal(products.length, 16)
+  assert.equal(new Set(products.map(color)).size, 16)
+  for (const product of products) {
+    assert.equal(names[product + '_powder'], names[product] + '粉末')
+    assert.match(names[product.replace('_concrete', '_carpet')], /地毯$/)
+    assert.notEqual(color(product), color(product + '_powder'))
+  }
+})
+
+test('zero power dust is dark on both fallback and tinted faces, including raised arms', () => {
+  const pack = {
+    shape: () => [
+      {
+        x: 0,
+        y: 0,
+        model: {
+          elements: [
+            {
+              from: [0, 0, 0],
+              to: [16, 0, 16],
+              faces: { up: { texture: '#wire', tintindex: 0 } },
+            },
+          ],
+        },
+      },
+    ],
+    texture: () => 'wire',
+    images: new Map(),
+  }
+  for (const resource of [undefined, pack]) {
+    const reds = (power) => {
+      const group = new Group()
+      assemble(group, [block('redstone_wire', [0, 0, 0], { east: 'up', power })], all, resource)
+      const colors = group.children[0].geometry.attributes.color
+      const r = Array.from({ length: colors.count }, (_, i) => colors.getX(i))
+      clear(group)
+      return r
+    }
+    const dark = reds('0'),
+      lit = reds('1')
+    assert.ok(dark.length && dark.every((r, i) => r > 0 && r < lit[i] / 10))
+    assert.deepEqual(lit, reds('15'))
+  }
+})
 
 test('a flat or sloping rail has one pickable double-sided surface with no shortfall at either end', () => {
   for (const id of ['rail', 'powered_rail', 'detector_rail', 'activator_rail']) {

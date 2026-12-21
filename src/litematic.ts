@@ -10,10 +10,12 @@ export interface Item {
   data: any
 }
 export interface Part {
+  dataVersion?: number
   editKey?: number
   hidden?: boolean
   offset?: Vec
   velocity?: Vec
+  pearlTrail?: Vec[]
   railAngles?: [number, number]
   synthetic?: boolean
   id: string
@@ -295,7 +297,13 @@ export function fromTree(d: any, name: string): Scene {
         id: block.Name,
         state: block.Properties ?? {},
         kind: 'block',
-        items: inventory(nbt),
+        items:
+          block.Name === 'minecraft:jukebox'
+            ? inventory({ Items: nbt?.RecordItem ? [nbt.RecordItem] : [] })
+            : inventory(nbt),
+        ...(block.Name === 'minecraft:jukebox'
+          ? { dataVersion: Number(d.MinecraftDataVersion ?? 0) }
+          : {}),
         nbt,
         region,
       })

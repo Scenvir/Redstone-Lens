@@ -32,6 +32,43 @@ test('opt-in noon input rechecks solid cover every 20 gt and leaves manual mode 
   assert.deepEqual([...automatic.power.slice(0, 3)], [1, 0, 15])
 })
 
+test('noon light reaches around raised roofs, respects walls and refreshes after piston travel', () => {
+  const sensor = block('daylight_detector', 0, 0, { power: '0' })
+  const roof = []
+  for (let x = -2; x <= 2; x++)
+    for (let z = -2; z <= 2; z++) roof.push({ id: 'stone', pos: [x, 9, z], state: {} })
+  const raised = new Circuit([sensor, ...roof], [], { daylight: true })
+  raised.step(20)
+  assert.equal(raised.power[0], 12)
+  for (const [x, y, z] of [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ])
+    roof.push({ id: 'stone', pos: [x, y, z], state: {} })
+  const enclosed = new Circuit([sensor, ...roof], [], { daylight: true })
+  enclosed.step(20)
+  assert.equal(enclosed.power[0], 0)
+  const move = new Circuit(
+    [
+      sensor,
+      block('stone', 0, 3),
+      block('piston', -1, 3, { facing: 'east', extended: 'false' }),
+      block('lever', -2, 3, { powered: 'false' }),
+    ],
+    [],
+    { daylight: true },
+  )
+  move.step(20)
+  assert.equal(move.power[0], 14)
+  move.input(3, 'toggle')
+  move.step(20)
+  assert.equal(move.power[0], 15)
+})
+
 test('seven priorities, cancellation, stable order and separate pending and due sets', () => {
   const q = new TickQueue()
   for (const [i, p] of [3, 2, 1, 0, -1, -2, -3, 0].entries()) q.add(10, i, 'sample', p)

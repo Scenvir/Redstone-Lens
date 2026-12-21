@@ -1,0 +1,12 @@
+Block{minecraft:water}[level=0] 31
+Block{minecraft:water}[level=5] 31
+Block{minecraft:oak_slab}[type=bottom,waterlogged=true] 15
+Block{minecraft:oak_slab}[type=top,waterlogged=true] 31
+Block{minecraft:oak_trapdoor}[facing=east,half=bottom,open=true,powered=false,waterlogged=true] 30
+Block{minecraft:oak_trapdoor}[facing=north,half=bottom,open=false,powered=false,waterlogged=true] 15
+Block{minecraft:oak_stairs}[facing=east,half=bottom,shape=straight,waterlogged=true] 13
+Block{minecraft:oak_stairs}[facing=east,half=bottom,shape=inner_left,waterlogged=true] 9
+Block{minecraft:oak_stairs}[facing=east,half=bottom,shape=outer_left,waterlogged=true] 15
+Block{minecraft:glass_pane}[east=false,north=false,south=false,waterlogged=true,west=false] 31
+Block{minecraft:oak_fence}[east=false,north=false,south=false,waterlogged=true,west=false] 31
+Block{minecraft:oak_slab}[type=bottom,waterlogged=false] 0

@@ -9,8 +9,13 @@ export type Action =
   | 'wake'
   | 'dispense'
   | 'craft'
+  | 'compost'
   | 'sensor'
   | 'refill'
+  | 'flow'
+  | 'gravity'
+  | 'scaffold'
+  | 'leaves'
 export type Scheduled = {
   i: number
   action: Action
@@ -32,6 +37,10 @@ export class TickQueue {
   private sequence = 0
   get size() {
     return this.pending.size
+  }
+  runnable(through: number, eligible: (i: number) => boolean) {
+    for (const e of this.pending.values()) if (e.due <= through && eligible(e.i)) return true
+    return false
   }
   entries() {
     return Array.from(this.pending.values(), (e) => ({ ...e })).sort(

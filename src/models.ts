@@ -1,7 +1,9 @@
+import { isPane } from './panes.ts'
 import { simple, type Part, type Vec } from './litematic.ts'
 export const containers =
-  /^(?:dropper|dispenser|hopper|chest|trapped_chest|barrel|furnace|smoker|blast_furnace|brewing_stand|crafter|chiseled_bookshelf|decorated_pot|.*shulker_box|chest_minecart|hopper_minecart|.*chest_boat|.*chest_raft)$/
+  /^(?:dropper|dispenser|hopper|chest|trapped_chest|(?:[a-z_]+_)?copper_chest|barrel|furnace|smoker|blast_furnace|brewing_stand|crafter|chiseled_bookshelf|decorated_pot|.*shulker_box|chest_minecart|hopper_minecart|.*chest_boat|.*chest_raft)$/
 export const isStorage = (p: Part) =>
+  p.id === 'minecraft:jukebox' ||
   !!p.items.length ||
   containers.test(simple(p.id)) ||
   Array.isArray(p.nbt?.Items) ||
@@ -44,12 +46,12 @@ export const names: Record<string, string> = {
   copper_bulb: '铜灯',
   stone_pressure_plate: '石质压力板',
   note_block: '音符盒',
+  bell: '钟',
   oak_wall_sign: '橡木墙上告示牌',
   oak_sign: '橡木告示牌',
   oak_trapdoor: '橡木活板门',
   oak_fence: '橡木栅栏',
   white_stained_glass: '白色染色玻璃',
-  white_concrete: '白色混凝土',
   quartz_block: '石英块',
   smooth_quartz: '平滑石英块',
   armor_stand: '盔甲架',
@@ -63,7 +65,11 @@ export const names: Record<string, string> = {
   trident: '三叉戟',
   minecart: '矿车',
   furnace: '熔炉',
+  jukebox: '唱片机',
+  smoker: '烟熏炉',
+  blast_furnace: '高炉',
   birch_fence_gate: '白桦木栅栏门',
+  falling_block: '下落方块',
   tnt: 'TNT',
   hopper_minecart: '漏斗矿车',
   oak_boat: '橡木船',
@@ -118,7 +124,10 @@ export const names: Record<string, string> = {
   packed_ice: '浮冰',
   blue_ice: '蓝冰',
   sand: '沙子',
+  red_sand: '红沙',
   gravel: '沙砾',
+  basalt: '玄武岩',
+  brittle_ice: '脆冰',
   clay: '黏土',
   magma_block: '岩浆块',
   soul_soil: '灵魂土',
@@ -130,19 +139,14 @@ export const names: Record<string, string> = {
   emerald_block: '绿宝石块',
   diamond_block: '钻石块',
   netherite_block: '下界合金块',
-  red_concrete: '红色混凝土',
-  blue_concrete: '蓝色混凝土',
-  lime_concrete: '黄绿色混凝土',
-  black_concrete: '黑色混凝土',
-  white_wool: '白色羊毛',
-  red_wool: '红色羊毛',
-  blue_wool: '蓝色羊毛',
-  yellow_wool: '黄色羊毛',
   tinted_glass: '遮光玻璃',
   crafting_table: '工作台',
   glowstone: '荧石',
   sponge: '海绵',
   oak_log: '橡木原木',
+  oak_leaves: '橡树树叶',
+  birch_leaves: '白桦树叶',
+  scaffolding: '脚手架',
   lava: '熔岩',
   lava_bucket: '熔岩桶',
   coal: '煤炭',
@@ -158,11 +162,6 @@ const colors: Record<string, number> = {
   redstone_wire: 0xcd263b,
   redstone_torch: 0xe93237,
   diamond: 0x33dbd3,
-  white_concrete: 0xe3e9f4,
-  red_concrete: 0xb43332,
-  blue_concrete: 0x394095,
-  lime_concrete: 0x69ad20,
-  black_concrete: 0x222535,
   white_wool: 0xf0f1ef,
   red_wool: 0xb13935,
   blue_wool: 0x4145a2,
@@ -175,6 +174,11 @@ const colors: Record<string, number> = {
   bricks: 0xaa5e50,
   clay: 0xa6aab9,
   sand: 0xe7d6a0,
+  red_sand: 0xbf6935,
+  gravel: 0x938e8b,
+  cobblestone: 0x767a80,
+  basalt: 0x55545b,
+  brittle_ice: 0x90b7e6,
   netherrack: 0x803e40,
   end_stone: 0xe1e4a6,
   magma_block: 0x9e462c,
@@ -200,12 +204,41 @@ const colors: Record<string, number> = {
   smooth_quartz: 0xf5f2eb,
   redstone_lamp: 0xea9240,
 }
+// Fallback only. Keep dry powder visibly lighter than its solid product.
+for (const [id, name, solid, powder] of [
+  ['white', '白色', 0xe3e9f4, 0xf6f6f2],
+  ['orange', '橙色', 0xe06c19, 0xf29346],
+  ['magenta', '品红色', 0xb133a9, 0xcf68be],
+  ['light_blue', '淡蓝色', 0x258acb, 0x69c5ea],
+  ['yellow', '黄色', 0xf2ba20, 0xffde69],
+  ['lime', '黄绿色', 0x69ad20, 0xa5d554],
+  ['pink', '粉红色', 0xd96191, 0xf4a4bd],
+  ['gray', '灰色', 0x424650, 0x65696d],
+  ['light_gray', '淡灰色', 0x8d8f89, 0xb8b9b3],
+  ['cyan', '青色', 0x16858a, 0x44b3b4],
+  ['purple', '紫色', 0x712ba8, 0x9c5bc5],
+  ['blue', '蓝色', 0x394095, 0x586bc5],
+  ['brown', '棕色', 0x69452c, 0x966743],
+  ['green', '绿色', 0x51672a, 0x809348],
+  ['red', '红色', 0xb43332, 0xdc6655],
+  ['black', '黑色', 0x222535, 0x3a3e48],
+] as const) {
+  names[id + '_concrete'] = name + '混凝土'
+  names[id + '_concrete_powder'] = name + '混凝土粉末'
+  names[id + '_carpet'] = name + '地毯'
+  names[id + '_wool'] = name + '羊毛'
+  colors[id + '_concrete'] = colors[id + '_carpet'] = solid
+  colors[id + '_wool'] ??= solid
+  colors[id + '_concrete_powder'] = powder
+}
+export const unpoweredDust = 0x420b13
 export function color(id: string) {
   const k = simple(id)
   if (Object.hasOwn(colors, k)) return colors[k]
   if (k.endsWith('_leaves')) return k === 'cherry_leaves' ? 0xeb9eb7 : 0x67964c
   if (k.includes('glass')) return 0x9ed3ed
-  if (/(wood|planks|fence|sign|trapdoor|boat|composter|oak|stripped|log)/.test(k)) return 0xb88951
+  if (/(wood|planks|fence|sign|trapdoor|boat|composter|oak|stripped|log)/.test(k))
+    return 0xb88951
   if (/(hopper|minecart|anvil|deepslate|black)/.test(k)) return 0x47526a
   if (/torch|redstone/.test(k)) return 0xe43e4e
   if (k.includes('stone')) return 0x99a2af
@@ -227,7 +260,9 @@ export function boxes(p: Part): Box[] {
     red = 0xe92e40
   if (p.kind === 'entity') {
     // Entity origin is at the feet, unlike the lower block corner.
-    if (k === 'tnt') {
+    if (k === 'falling_block')
+      put(0, 0, 0, 16, 16, 16, color(n.BlockState?.Name ?? 'minecraft:sand'))
+    else if (k === 'tnt') {
       put(0, 0, 0, 16, 5, 16, red)
       put(0, 5, 0, 16, 6, 16, 0xf9efd9)
       put(0, 11, 0, 16, 5, 16, red)
@@ -296,7 +331,7 @@ export function boxes(p: Part): Box[] {
     if (k === 'detector_rail')
       put(4, 0.45, 4, 8, 0.75, 8, s.powered === 'true' ? 0xff5240 : 0x893335)
   } else if (k === 'redstone_wire') {
-    const c = Number(s.power) ? 0xff2030 : 0xa21d33
+    const c = Number(s.power) ? 0xff2030 : unpoweredDust
     put(6, 0.12, 6, 4, 0.3, 4, c)
     for (const [dir, x, z, w, d] of [
       ['north', 7, 0, 2, 7],
@@ -345,7 +380,7 @@ export function boxes(p: Part): Box[] {
       }
     }
     if (s.open !== 'true') for (const y of [5, 11]) put(2, y, 7, 12, 3, 2, wood)
-  } else if (k === 'furnace') {
+  } else if (['furnace', 'smoker', 'blast_furnace'].includes(k)) {
     put(0, 0, 0, 16, 16, 16, stone)
     put(3, 2, -0.1, 10, 5, 0.2, s.lit === 'true' ? 0xff812b : 0x342d2c)
     put(3, 10, -0.1, 10, 3, 0.2, 0x342d2c)
@@ -353,6 +388,23 @@ export function boxes(p: Part): Box[] {
     put(0, 0, 0, 16, 5, 16, red)
     put(0, 5, 0, 16, 6, 16, 0xf9efd9)
     put(0, 11, 0, 16, 5, 16, red)
+  } else if (k === 'scaffolding') {
+    const bamboo = 0xd9ab52
+    for (const x of [0, 14]) for (const z of [0, 14]) put(x, 0, z, 2, 14, 2, bamboo)
+    for (const y of s.bottom === 'true' ? [0, 14] : [14]) {
+      for (const edge of [0, 14]) {
+        put(edge, y, 0, 2, 2, 16, bamboo)
+        put(2, y, edge, 12, 2, 2, bamboo)
+      }
+    }
+    for (const z of [3, 7, 11]) put(2, 14.5, z, 12, 1, 2, wood)
+  } else if (isPane(k)) {
+    const tint = k.endsWith('_bars') ? metal : 0xa6cae4
+    put(7, 0, 7, 2, 16, 2, tint)
+    if (s.east === 'true') put(9, 0, 7, 7, 16, 2, tint)
+    if (s.west === 'true') put(0, 0, 7, 7, 16, 2, tint)
+    if (s.north === 'true') put(7, 0, 0, 2, 16, 7, tint)
+    if (s.south === 'true') put(7, 0, 9, 2, 16, 7, tint)
   } else if (k.includes('fence')) {
     put(6, 0, 6, 4, 16, 4, wood)
     for (const h of [6, 12]) {
@@ -367,13 +419,15 @@ export function boxes(p: Part): Box[] {
       put(a, 2, 0, 2, 14, 16, wood)
       put(2, 2, a, 12, 14, 2, wood)
     }
-    if (+s.level > 0) put(2, 2, 2, 12, Math.min(13, +s.level * 1.8), 12, 0x766130)
+    if (+s.level > 0)
+      put(2, 2, 2, 12, Math.min(13, +s.level * 1.8), 12, s.level === '8' ? 0xc7bb91 : 0x766130)
   } else if (['piston', 'sticky_piston', 'piston_head'].includes(k)) {
     const head = k === 'piston_head'
     if (!head) put(0, 0, 4, 16, 16, 12, metal)
     if (head || s.extended !== 'true') {
       put(0, 0, 0, 16, 16, 4, wood)
-      if (k === 'sticky_piston' || s.type === 'sticky') put(0.5, 0.5, -0.05, 15, 15, 0.2, 0x8db767)
+      if (k === 'sticky_piston' || s.type === 'sticky')
+        put(0.5, 0.5, -0.05, 15, 15, 0.2, 0x8db767)
     }
     if (head || s.extended === 'true') put(6, 6, head ? 4 : 0, 4, 4, head ? 12 : 4, wood)
   } else if (k.endsWith('_stairs')) {
@@ -397,7 +451,15 @@ export function boxes(p: Part): Box[] {
     put(0, 0, 0, 16, 16, 16, s.lit === 'true' ? 0xffcb67 : 0x573c30)
   } else if (k === 'lever' || k.endsWith('_button')) {
     const on = s.powered === 'true'
-    const mount = (x: number, y: number, z: number, w: number, h: number, d: number, c: number) => {
+    const mount = (
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      c: number,
+    ) => {
       if (s.face === 'wall') put(x, z, 16 - y - h, w, d, h, c)
       else put(x, s.face === 'ceiling' ? 16 - y - h : y, z, w, h, d, c)
     }

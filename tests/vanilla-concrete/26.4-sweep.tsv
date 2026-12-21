@@ -1,0 +1,15 @@
+0.0 -3.2 0 -2 Block{minecraft:water}[level=0] false Block{minecraft:white_concrete} true 0
+0.0 -3.2 0 -2 Block{minecraft:water}[level=3] false Block{minecraft:water}[level=3] false 0
+0.0 -2.4 0 -3 Block{minecraft:water}[level=3] false Block{minecraft:white_concrete} true 0
+0.0 -2.1 0 -3 Block{minecraft:oak_slab}[type=bottom,waterlogged=true] false Block{minecraft:oak_slab}[type=bottom,waterlogged=true] true 1
+0.0 -2.1 0 -3 Block{minecraft:oak_slab}[type=bottom,waterlogged=false] false Block{minecraft:oak_slab}[type=bottom,waterlogged=false] false 0
+0.0 -2.1 0 -3 Block{minecraft:rail}[shape=north_south,waterlogged=true] false Block{minecraft:rail}[shape=north_south,waterlogged=true] true 1
+0.0 -3.2 0 -2 Block{minecraft:glow_lichen}[down=true,east=false,north=false,south=false,up=false,waterlogged=true,west=false] false Block{minecraft:white_concrete} true 0
+0.0 -3.2 0 -2 Block{minecraft:seagrass} false Block{minecraft:white_concrete} true 0
+0.0 -3.2 0 -2 Block{minecraft:tall_seagrass}[half=lower] false Block{minecraft:white_concrete} true 0
+0.0 -3.2 0 -2 Block{minecraft:kelp}[age=0] false Block{minecraft:kelp}[age=0] true 1
+0.0 -3.2 0 -2 Block{minecraft:kelp_plant} false Block{minecraft:kelp_plant} true 1
+0.0 -0.97 0 -1 Block{minecraft:water}[level=0] false Block{minecraft:white_concrete} true 0
+3.3 -0.08 1 -1 Block{minecraft:water}[level=0] false Block{minecraft:water}[level=0] false 0
+3.8 -2.47 2 -1 Block{minecraft:water}[level=0] false Block{minecraft:white_concrete} true 0
+3.9 -3.0 2 -2 Block{minecraft:water}[level=0] true Block{minecraft:water}[level=0] false 0

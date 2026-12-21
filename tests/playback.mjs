@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -69,7 +70,7 @@ try {
   await click('+2 gt')
   await tick(8)
   assert(!(await image()).equals(t4))
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   assert((await image()).equals(off), 'reset should restore the original pixels')
   await page.locator('.inputRow button.row').first().click()
@@ -157,7 +158,7 @@ try {
       await shot('profile')
     }
   }
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   await click('退出模拟')
   assert.equal(await page.locator('.stats').innerText(), stats)

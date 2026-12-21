@@ -36,7 +36,13 @@ export function firstDifference(data: Scan, origin: Vec): Result['difference'] {
     for (const frame of [a.frame(), b.frame()]) {
       for (const { index } of frame.changes) {
         if (a.power[index] !== b.power[index] || !sameBlock(a.cells[index], b.cells[index]))
-          return { tick: a.tick, index, pos: data.cells[index]?.pos ?? a.cells[index].pos }
+          return {
+            tick: a.tick,
+            index,
+            pos: a.cells[index].waterSlot
+              ? (a.cells[index].hidden ? b : a).cells[index].pos
+              : (data.cells[index]?.pos ?? a.cells[index].pos),
+          }
       }
     }
   }
@@ -50,11 +56,7 @@ export function firstDifference(data: Scan, origin: Vec): Result['difference'] {
     if (difference) return difference
     while (data.actions[cursor]?.tick === t) {
       const event = data.actions[cursor++]
-      for (const sim of [a, b]) {
-        if (event.type === 'input') sim.input(event.index, event.control, event.value)
-        else if (event.type === 'chunks') sim.setChunks(event.chunks)
-        else sim.launch(event.index, event.velocity)
-      }
+      for (const sim of [a, b]) sim.applyAction(event)
       const after = compare()
       if (after) return after
     }

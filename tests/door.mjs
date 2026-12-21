@@ -1,4 +1,5 @@
 // Optional integration check for Cupperum29's 3x3 door. The test file stays outside the repository.
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -183,7 +184,7 @@ try {
     assert((await image()) === initial, 'door must restore all visible pixels')
     await click('波形')
     if (!d) await shot('restored')
-    await click('重置')
+    await resetSession(page)
     await tick(0)
     assert((await image()) === initial)
   }
@@ -194,7 +195,7 @@ try {
     .getByRole('button', { name: '调音' })
     .click()
   await hit(22)
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   assert.deepEqual(await positions(), closed)
   assert((await image()) === initial, 'mid-motion reset restores all original pixels')

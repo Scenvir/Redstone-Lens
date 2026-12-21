@@ -1,9 +1,12 @@
 import { simulationPartsLimit } from './limits'
+import { gravityBlock } from './gravity'
 import { prepareSession } from './session-setup'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ActionAt, Result, Scan } from './scan'
 import {
   component,
+  eventLookahead,
+  stepBatch,
   describeCircuit,
   isInput,
   isPulseInput,
@@ -18,14 +21,22 @@ import {
   type PistonStatus,
   type BudState,
   type Request,
+  type SeekRequest,
+  type SeekResult,
 } from './circuit'
 import { validateTargets, type Recording } from './recording'
+import { mechanics, songOf } from './vanilla'
 import { rules, type ThrowChoice } from './compatibility'
-import type { LegacyThrow } from './motion'
 import { History } from './tracing'
 import { network } from './inspection'
-import { simple, type Scene, type Part, type Vec } from './litematic'
-import { entityLimit, primedLimit, motionEligible, type BodyUpdate, type BodySpec } from './motion'
+import { sameData, simple, type Scene, type Part, type Vec } from './litematic'
+import {
+  entityLimit,
+  primedLimit,
+  motionEligible,
+  type BodyUpdate,
+  type BodySpec,
+} from './motion'
 import { xyzText } from './models'
 import { chunkMode, worldChunk, type ChunkPlan } from './placement'
 import { ChunkMap, modeNames } from './chunk-map'
@@ -49,6 +60,7 @@ export class Session {
   drops: Part[] = []
   totals?: Frame['totals']
   capacity?: Frame['capacity']
+  blasts?: Frame['blasts']
   reviews: NonNullable<Frame['reviews']> = []
   skippedEntities = 0
   initialChecks?: Frame['initialChecks']
@@ -57,6 +69,23 @@ export class Session {
   originalNBT = new Map<Part, Part['nbt']>()
   visibleEntities() {
     return this.entities.concat(this.drops).filter((p) => !p.hidden)
+  }
+  // Build only when the materials panel or CSV is requested. Subsequent
+  // frames update the changed ids without scanning the whole projection.
+  private blockCounts?: Map<string, number>
+  materials() {
+    if (!this.blockCounts) {
+      this.blockCounts = new Map()
+      for (const p of this.blocks) if (!p.hidden) this.countBlock(p.id, 1)
+      if (this.scene.lights) this.countBlock('minecraft:light', this.scene.lights)
+    }
+    return [...this.blockCounts].sort((a, b) => b[1] - a[1])
+  }
+  private countBlock(id: string, amount: number) {
+    const counts = this.blockCounts!
+    const n = (counts.get(id) ?? 0) + amount
+    if (n) counts.set(id, n)
+    else counts.delete(id)
   }
   bodies: BodySpec[]
   bodyStates = new Map<Part, BodyUpdate>()
@@ -79,12 +108,17 @@ export class Session {
   private skip = false
   private waiting: Request[] = []
   private actions: ActionAt[] = []
+  readonly playerThrows: boolean
   private applied = 0
-  private rebuilding?: Worker
-  private queuedSeek?: number
+  private rebuilding?: number
+  private seekNumber = 0
+  private queuedSeek?: number | 'event'
   chunks: ChunkPlan = {}
   map = new ChunkMap()
   private initialChunks: ChunkPlan = this.chunks
+  get recordedCount() {
+    return this.actions.length
+  }
   get actionCount() {
     return this.applied
   }
@@ -93,7 +127,9 @@ export class Session {
   private status = {
     tick: 0,
     end: 0,
-    seeking: undefined as number | undefined,
+    seeking: undefined as number | 'event' | 'preview' | undefined,
+    stepping: false,
+    notice: '',
     pending: 0,
     running: false,
     speed: 20,
@@ -121,15 +157,16 @@ export class Session {
     public daylight = false,
     public origin: Vec = [0, 0, 0],
     public refreshOnLoad = false,
-    public legacyThrow?: LegacyThrow,
+    private throwChoice: ThrowChoice = 'auto',
     record?: Recording,
-    public fixedHitMargin = false,
+    public waterFlow = false,
+    public explosions = false,
+    public seed?: number,
+    public noDrops = false,
   ) {
-    const { sourceParts, parts, blocks, entities, bodies, net, spec, capacity } = prepareSession(
-      source,
-      physics,
-      transport,
-    )
+    this.playerThrows = !!record?.actions.some((a) => a.type === 'throwPearl')
+    const { sourceParts, parts, blocks, entities, bodies, net, spec, capacity } =
+      prepareSession(source, physics, transport, waterFlow, this.playerThrows)
     this.sourceParts = sourceParts
     this.merged = source.parts.length - this.sourceParts.length
     this.scene = {
@@ -196,6 +233,13 @@ export class Session {
     this.worker.onmessageerror = () => this.fail('无法读取模拟线程的消息，请重新启动模拟。')
     this.worker.onmessage = ({ data }: MessageEvent<Frame>) => {
       if (this.stopped) return
+      if (data.seekId !== undefined) {
+        if (data.seekId !== this.rebuilding) return
+        if (data.error) return this.cancelSeek(data.error)
+        if (data.eventSearch === 'miss')
+          return this.cancelSeek('', `未来 ${eventLookahead} gt 内无事件，已保留当前刻。`)
+        this.finishSeek(true)
+      }
       this.busy = false
       if (this.skip) {
         this.skip = false
@@ -206,8 +250,16 @@ export class Session {
         this.fail(data.error)
         return
       }
+      if (data.eventSearch === 'preview') {
+        this.rebuild('event')
+        return
+      }
+      if (data.eventSearch === 'idle') {
+        this.cancelSeek('', '没有可执行的事件。')
+        return
+      }
       const seeking = this.status.seeking !== undefined
-      if (seeking) {
+      if (seeking && data.reset) {
         this.applied = 0
         this.chunks = this.initialChunks
       }
@@ -221,8 +273,13 @@ export class Session {
         if (!data.reset) this.map.emit()
       }
       const changed = new Set<Part>()
+      // A replay reports every change since tick zero. Keep the previous
+      // visual state of touched blocks just until the new frame is applied.
+      const prior: { index: number; level: number; part: Part }[] | undefined =
+        seeking && data.reset ? [] : undefined
       if (data.reset) {
         this.initialChecks = data.initialChecks
+        this.blockCounts = undefined
         this.generation++
         this.motion.clear()
         this.buds.clear()
@@ -237,10 +294,14 @@ export class Session {
           }
         for (const i of this.touched) {
           const c = this.spec.cells[i]
+          if (prior && !c.stock)
+            prior.push({ index: i, level: this.levels[i], part: { ...this.blocks[i] } })
           if (this.blocks[i].synthetic && c.stock) {
             this.blocks[i].id = 'minecraft:' + c.id
             this.blocks[i].nbt = { id: 'minecraft:shulker_box', Items: [] }
           }
+          if (c.id === 'water' || c.id === 'lava' || c.id.endsWith('_concrete_powder'))
+            this.blocks[i].id = 'minecraft:' + c.id
           if (c.stock) this.blocks[i].items = c.stock.items
           Object.assign(this.blocks[i], {
             state: { ...c.state },
@@ -251,17 +312,24 @@ export class Session {
           changed.add(this.blocks[i])
         }
         this.touched.clear()
-        this.spec.cells.forEach((c, i) => (this.levels[i] = readLevel(c.id, c.state)))
+        this.spec.cells.forEach(
+          (c, i) => (this.levels[i] = c.saved ?? readLevel(c.id, c.state)),
+        )
       }
       this.totals = data.totals
       this.capacity = data.capacity
+      this.blasts = data.blasts
       this.reviews = data.reviews ?? []
       for (const { index, items, readyAt, cooldownOnly } of data.inventories ?? []) {
         this.cooldowns.set(index, readyAt)
         if (cooldownOnly) continue
         const p = this.blocks[index]
         p.items = items
-        if (p.synthetic) p.nbt = { id: 'minecraft:shulker_box', Items: items.map((it) => it.data) }
+        if (p.synthetic)
+          p.nbt = {
+            id: 'minecraft:shulker_box',
+            Items: items.map((it) => it.data),
+          }
         if (!seeking && !data.reset) {
           this.recent.delete(index)
           this.recent.set(index, data.tick)
@@ -279,12 +347,18 @@ export class Session {
           continue
         }
         if (delta.index < 0) {
-          const id = 'minecraft:' + (delta.vehicle ?? (delta.fuse === undefined ? 'item' : 'tnt'))
+          const id =
+            'minecraft:' +
+            (delta.pearl
+              ? 'ender_pearl'
+              : (delta.vehicle ??
+                (delta.block ? 'falling_block' : delta.fuse === undefined ? 'item' : 'tnt')))
           if (p.id !== id) {
             p.id = id
             p.nbt = {}
             p.items = []
           }
+          if (delta.block) p.nbt = { BlockState: { Name: 'minecraft:' + delta.block } }
           if (delta.vehicle)
             p.nbt = {
               id,
@@ -295,16 +369,22 @@ export class Session {
         if (delta.item) {
           const it = delta.item
           // Reused slots can hold a different box with the same id and count.
-          p.nbt = { ...p.nbt, Item: { ...it.data, id: it.id, count: it.count } }
+          p.nbt = {
+            ...p.nbt,
+            Item: { ...it.data, id: it.id, count: it.count },
+          }
         }
         p.pos = delta.pos
         p.velocity = delta.velocity
+        p.pearlTrail = delta.pearl?.trail
         p.railAngles = delta.railAngles
         if (delta.cargo) p.items = delta.cargo
         this.bodyStates.set(p, delta)
       }
       for (const delta of data.changes) {
         const p = this.blocks[delta.index]
+        const oldId = p.hidden ? undefined : p.id
+        if (delta.hardened) p.id = 'minecraft:' + delta.hardened
         if (delta.boxId) p.id = 'minecraft:' + delta.boxId
         if (delta.fluidId) {
           p.id = 'minecraft:' + delta.fluidId
@@ -324,6 +404,11 @@ export class Session {
           if (delta.piston) this.motion.set(delta.index, delta.piston)
           else this.motion.delete(delta.index)
         }
+        const newId = p.hidden ? undefined : p.id
+        if (this.blockCounts && oldId !== newId) {
+          if (oldId) this.countBlock(oldId, -1)
+          if (newId) this.countBlock(newId, 1)
+        }
         this.levels[delta.index] = delta.level
         this.touched.add(delta.index)
         changed.add(p)
@@ -333,6 +418,21 @@ export class Session {
         else if (changed.size) this.map.refresh(changed)
         this.history.append(data)
         if (data.hit) this.stopClock()
+        if (prior)
+          for (const { index, level, part } of prior) {
+            const p = this.blocks[index]
+            if (
+              p.id === part.id &&
+              !!p.hidden === !!part.hidden &&
+              this.levels[index] === level &&
+              p.items === part.items &&
+              p.nbt === part.nbt &&
+              sameData(p.pos, part.pos) &&
+              sameData(p.offset, part.offset) &&
+              sameData(p.state, part.state)
+            )
+              changed.delete(p)
+          }
         if (changed.size) draw(this, [...changed])
         const cursor = this.status.cursor
         this.publish({
@@ -343,7 +443,9 @@ export class Session {
           ready: true,
           error: '',
           running: this.status.running && !data.hit,
-          hit: seeking ? undefined : (data.hit ?? this.status.hit),
+          hit: seeking ? data.hit : (data.hit ?? this.status.hit),
+          stepping: this.status.stepping && this.waiting.some((r) => r.type === 'step'),
+          notice: '',
           cursor:
             seeking || (data.hit && !data.reset) || cursor === undefined
               ? undefined
@@ -400,6 +502,10 @@ export class Session {
       physics: this.physics,
       transport: this.transport,
       daylight: this.daylight,
+      ...(this.noDrops ? { noDrops: true } : {}),
+      ...(this.explosions ? { explosions: true } : {}),
+      ...(this.seed !== undefined ? { seed: this.seed } : {}),
+      ...(this.waterFlow ? { waterFlow: true } : {}),
       refreshOnLoad: this.refreshOnLoad,
       throwChoice,
       initialChunks: this.initialChunks,
@@ -411,7 +517,7 @@ export class Session {
     }
   }
   private baseline() {
-    const { physics, transport, daylight, origin, refreshOnLoad, legacyThrow } = this
+    const { physics, transport, daylight, origin, refreshOnLoad } = this
     return {
       cells: this.spec.cells,
       bodies: this.bodies,
@@ -419,23 +525,23 @@ export class Session {
         physics,
         transport,
         daylight,
+        seed: this.seed,
+        explosions: this.explosions,
+        noDrops: this.noDrops,
+        waterFlow: this.waterFlow ? { min: this.scene.min, max: this.scene.max } : undefined,
         origin,
         refreshOnLoad,
-        legacyThrow,
-        fixedHitMargin: this.fixedHitMargin,
-        legacyItemDrag: rules(this.scene.version, 'auto').legacyItemDrag,
+        ...rules(this.scene.version, this.throwChoice),
         chunks: this.initialChunks,
       },
     }
   }
-  // Keep the paused worker intact until the replacement has reached its target.
-  seek(tick: number) {
+  // Preserve the paused simulation until the trial reaches its target.
+  seek(tick: number | 'event') {
     if (
       this.stopped ||
       !this.status.ready ||
-      !Number.isSafeInteger(tick) ||
-      tick < 0 ||
-      tick > this.status.end
+      (tick !== 'event' && (!Number.isSafeInteger(tick) || tick < 0 || tick > this.status.end))
     )
       return
     this.pause()
@@ -443,50 +549,74 @@ export class Session {
       this.queuedSeek = tick
       return
     }
-    this.publish({ ready: false, seeking: tick, error: '' })
+    if (tick === 'event') {
+      this.publish({ ready: false, seeking: tick, error: '', notice: '' })
+      // Stop at the first recorded tick, including every input at that tick.
+      let end = this.applied
+      while (
+        end < this.actions.length &&
+        this.actions[end].tick === this.actions[this.applied].tick
+      )
+        end++
+      this.send({
+        type: 'next',
+        actions: this.actions.slice(this.applied, end),
+      })
+      return
+    }
+    this.rebuild(tick)
+  }
+  private rebuild(tick: number | 'event') {
     try {
-      const worker = (this.rebuilding = simulationWorker())
-      worker.onerror = (e) => {
-        if (worker === this.rebuilding) this.cancelSeek(e.message || '无法重放')
-      }
-      worker.onmessageerror = () => {
-        if (worker === this.rebuilding) this.cancelSeek('无法读取重放结果，已保留原进度。')
-      }
-      worker.onmessage = (event: MessageEvent<Frame>) => {
-        if (worker !== this.rebuilding) return
-        if (event.data.error) return this.cancelSeek(event.data.error)
-        const previous = this.worker
-        worker.onerror = previous.onerror
-        worker.onmessageerror = previous.onmessageerror
-        worker.onmessage = previous.onmessage
-        previous.terminate()
-        this.worker = worker
-        this.rebuilding = undefined
-        worker.onmessage!(event)
-      }
-      const request: Request = {
-        type: 'load',
-        ...this.baseline(),
+      const seekId = (this.rebuilding = ++this.seekNumber)
+      this.publish({
+        ready: false,
+        seeking: tick === 'event' ? 'preview' : tick,
+        error: '',
+        notice: '',
+      })
+      const request: SeekRequest = {
+        type: 'seek',
+        seekId,
+        options: this.baseline().options,
         probes: this.probes,
-        replay: { tick, actions: this.actions.filter((a) => a.tick <= tick) },
+        replay:
+          tick === 'event'
+            ? { tick: this.status.tick, actions: this.actions, nextEvent: true }
+            : { tick, actions: this.actions.filter((a) => a.tick <= tick) },
       }
-      worker.postMessage(request)
+      this.worker.postMessage(request)
     } catch (e) {
       this.cancelSeek(String(e))
     }
   }
-  cancelSeek(error = '') {
-    this.rebuilding?.terminate()
+  private finishSeek(accept: boolean) {
+    if (this.rebuilding === undefined) return
+    this.worker.postMessage({
+      type: 'finishSeek',
+      seekId: this.rebuilding,
+      accept,
+    } satisfies SeekResult)
     this.rebuilding = undefined
+  }
+  cancelSeek(error = '', notice = '') {
+    this.finishSeek(false)
     this.queuedSeek = undefined
-    this.publish({ ready: true, seeking: undefined, error })
+    this.publish({ ready: true, seeking: undefined, error, notice })
   }
   private fail(error: string) {
+    this.finishSeek(false)
     this.queuedSeek = undefined
     this.waiting.length = 0
     this.busy = false
     this.stopClock()
-    this.publish({ ready: false, running: false, error, seeking: undefined })
+    this.publish({
+      ready: false,
+      running: false,
+      stepping: false,
+      error,
+      seeking: undefined,
+    })
   }
   private send(request: Request) {
     if (this.stopped) return
@@ -498,11 +628,23 @@ export class Session {
     // Capture only dispatched actions, at the actual tick following any
     // queued advances. Pauses, playback speed and probe settings do not matter.
     const { tick, end } = this.status
-    if (request.type === 'input' || request.type === 'launch' || request.type === 'chunks') {
+    if (
+      request.type === 'throwPearl' ||
+      request.type === 'input' ||
+      request.type === 'launch' ||
+      request.type === 'chunks'
+    ) {
       this.actions.length = this.applied
       this.applied = this.actions.push({ ...request, tick })
       if (tick < end) this.publish({ end: tick })
-    } else if (request.type === 'step' && this.applied < this.actions.length) {
+    } else if (request.type === 'step') {
+      if (request.count > stepBatch) {
+        this.waiting.unshift({
+          type: 'step',
+          count: request.count - stepBatch,
+        })
+        request.count = stepBatch
+      }
       let until = this.applied
       while (this.actions[until]?.tick <= tick + request.count) until++
       if (until > this.applied) request.actions = this.actions.slice(this.applied, until)
@@ -516,6 +658,17 @@ export class Session {
         throw error
       }
     }
+  }
+  seedSnapshot() {
+    if (
+      this.busy ||
+      this.waiting.length ||
+      this.status.running ||
+      this.status.stepping ||
+      !this.status.ready
+    )
+      throw Error('请等当前操作完成后暂停模拟，再开始分析。')
+    return { ...this.baseline(), actions: this.actions.slice() }
   }
   replay(axis: number, stride: number): Scan {
     if (this.busy || this.waiting.length || this.status.running || !this.status.ready)
@@ -562,7 +715,13 @@ export class Session {
   }
   play(speed = this.status.speed) {
     if (!this.status.ready) return
-    this.publish({ speed, running: true, cursor: undefined, hit: undefined })
+    this.publish({
+      speed,
+      running: true,
+      cursor: undefined,
+      hit: undefined,
+      notice: '',
+    })
     this.next = performance.now() + 1000 / speed
     this.schedule()
   }
@@ -576,19 +735,24 @@ export class Session {
   }
   pause() {
     this.stopClock()
-    this.publish({ running: false })
+    this.publish({ running: false, stepping: false })
   }
   step(count: number) {
-    if (!this.status.ready) return
+    if (!this.status.ready || !validStep(count, this.status.tick)) return
     window.clearTimeout(this.timer)
-    this.publish({ running: false, cursor: undefined, hit: undefined })
+    this.publish({
+      running: false,
+      stepping: count > stepBatch,
+      cursor: undefined,
+      hit: undefined,
+      notice: '',
+    })
     this.send({ type: 'step', count })
   }
   reset(origin = this.origin) {
     this.stopClock()
     this.origin = origin
-    this.rebuilding?.terminate()
-    this.rebuilding = undefined
+    this.finishSeek(false)
     this.queuedSeek = undefined
     this.actions = []
     this.applied = 0
@@ -597,13 +761,20 @@ export class Session {
     this.publish({
       ready: false,
       running: false,
+      stepping: false,
+      notice: '',
       cursor: undefined,
       hit: undefined,
       end: 0,
       seeking: undefined,
     })
     this.initialChunks = this.chunks
-    this.send({ type: 'reset', probes: this.probes, origin, chunks: this.chunks })
+    this.send({
+      type: 'reset',
+      probes: this.probes,
+      origin,
+      chunks: this.chunks,
+    })
   }
   setChunks(chunks: ChunkPlan) {
     if (!this.status.ready) return
@@ -617,10 +788,13 @@ export class Session {
   }
   inspect(tick?: number) {
     if (tick !== undefined) this.stopClock()
-    this.publish({ cursor: tick, running: tick === undefined && this.status.running })
+    this.publish({
+      cursor: tick,
+      running: tick === undefined && this.status.running,
+    })
   }
   private watch(probes: Probe[]) {
-    if (this.rebuilding) return
+    if (this.rebuilding || this.status.seeking !== undefined) return
     this.probes = probes
     this.publish({ hit: undefined })
     this.send({ type: 'watch', probes })
@@ -645,6 +819,7 @@ export class Session {
   }
   input(p: Part, control: Control, value = 0) {
     if (!this.status.ready) return
+    if (this.status.stepping) this.pause()
     if (this.status.hit || this.status.cursor !== undefined)
       this.publish({ cursor: undefined, hit: undefined })
     const index = this.ids.get(p)
@@ -652,6 +827,7 @@ export class Session {
   }
   launch(index: number, velocity: Vec) {
     if (!this.status.ready || this.status.running) return
+    if (this.status.stepping) this.pause()
     this.publish({ cursor: undefined, hit: undefined })
     this.send({ type: 'launch', index, velocity })
   }
@@ -663,11 +839,63 @@ export class Session {
   close() {
     this.stopped = true
     window.clearTimeout(this.timer)
-    this.rebuilding?.terminate()
     this.worker.terminate()
     this.listeners.forEach((fn) => fn())
     this.listeners.clear()
   }
+}
+
+const maxStep = 1_000_000
+function validStep(count: number, tick: number) {
+  return (
+    Number.isSafeInteger(count) &&
+    count > 0 &&
+    count <= maxStep &&
+    Number.isSafeInteger(tick + count)
+  )
+}
+
+export function ResetDialog({
+  run,
+  origin,
+  close,
+  confirm,
+}: {
+  run: Session
+  origin?: Vec
+  close: () => void
+  confirm: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const { end } = useSyncExternalStore(run.subscribe, run.snapshot)
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  return (
+    <dialog
+      ref={dialog}
+      className="resetDialog"
+      aria-labelledby="resetTitle"
+      aria-describedby="resetDetail"
+      onKeyDown={(e) => e.stopPropagation()}
+      onCancel={close}
+    >
+      <h3 id="resetTitle">{origin ? '更改世界原点并清空回放？' : '清空当前回放？'}</h3>
+      {origin && <p>新原点为 {origin.join(', ')}。</p>}
+      <p id="resetDetail">
+        重置将清空整条时间轴（0 至 {end} gt）和全部 {run.recordedCount}{' '}
+        次操作，未保存的进度无法恢复。已保存的 .lens 文件不受影响。
+      </p>
+      <div>
+        <button onClick={close}>取消</button>
+        <button className="erase" onClick={confirm}>
+          清空记录并重置
+        </button>
+      </div>
+    </dialog>
+  )
 }
 
 export function Transport({
@@ -679,11 +907,13 @@ export function Transport({
   exit: () => void
   openLog: () => void
 }) {
-  const { tick, running, ready, pending, speed, error, hit, end, seeking } = useSyncExternalStore(
-    run.subscribe,
-    run.snapshot,
-  )
+  const { tick, running, ready, pending, speed, error, hit, end, seeking, stepping, notice } =
+    useSyncExternalStore(run.subscribe, run.snapshot)
   const [draft, setDraft] = useState<string>()
+  const [amount, setAmount] = useState('10')
+  const canStep = validStep(Number(amount), tick)
+  const previous = run.history.rows.at(-1)?.previousEvent ?? 0
+  const searching = seeking === 'event' || seeking === 'preview'
   const target = draft === undefined ? tick : Number(draft)
   const valid = draft !== '' && Number.isSafeInteger(target) && target >= 0 && target <= end
   useEffect(() => setDraft(undefined), [tick, ready, running])
@@ -693,15 +923,19 @@ export function Transport({
       <div className="timeRow">
         <strong data-clock>{tick} gt</strong>
         <span>
-          {seeking !== undefined
-            ? '重放中'
-            : !ready
-              ? error
-                ? '已停止'
-                : '准备中'
-              : running
-                ? '运行中'
-                : '已暂停'}{' '}
+          {searching
+            ? '查找中'
+            : seeking !== undefined
+              ? '重放中'
+              : !ready
+                ? error
+                  ? '已停止'
+                  : '准备中'
+                : stepping
+                  ? '步进中'
+                  : running
+                    ? '运行中'
+                    : '已暂停'}{' '}
           · 待执行 {pending}
         </span>
         <button className="exitSim" onClick={exit}>
@@ -712,18 +946,36 @@ export function Transport({
         <button
           className="primary"
           disabled={!ready}
-          onClick={() => (running ? run.pause() : run.play())}
+          onClick={() => (running || stepping ? run.pause() : run.play())}
         >
-          {running ? '暂停' : '运行'}
+          {running || stepping ? '暂停' : '运行'}
         </button>
-        <button disabled={!ready} title="暂停并前进一个游戏刻" onClick={() => run.step(1)}>
+        <button
+          disabled={!ready || stepping}
+          title="暂停并前进一个游戏刻"
+          onClick={() => run.step(1)}
+        >
           +1 gt
         </button>
-        <button disabled={!ready} title="暂停并前进一个红石刻" onClick={() => run.step(2)}>
+        <button
+          disabled={!ready || stepping}
+          title="暂停并前进一个红石刻"
+          onClick={() => run.step(2)}
+        >
           +2 gt
         </button>
-        <button onClick={() => run.reset()}>重置</button>
-        <select aria-label="模拟速度" value={speed} onChange={(e) => run.speed(+e.target.value)}>
+        <button
+          disabled={!ready || !tick}
+          title="暂停并回到 0 gt，保留完整回放"
+          onClick={() => run.seek(0)}
+        >
+          回到开头
+        </button>
+        <select
+          aria-label="模拟速度"
+          value={speed}
+          onChange={(e) => run.speed(+e.target.value)}
+        >
           {[1, 2, 5, 10, 20, 40].map((n) => (
             <option key={n} value={n}>
               {n} TPS
@@ -733,11 +985,61 @@ export function Transport({
       </div>
       {seeking !== undefined ? (
         <div className="timeRow">
-          <span>从 0 gt 重放至 {seeking} gt…</span>
-          <button onClick={() => run.cancelSeek()}>取消重放</button>
+          <span>{searching ? '正在查找下一个事件…' : `从 0 gt 重放至 ${seeking} gt…`}</span>
+          {seeking !== 'event' && (
+            <button onClick={() => run.cancelSeek()}>
+              {searching ? '取消查找' : '取消重放'}
+            </button>
+          )}
         </div>
       ) : (
         <>
+          <form
+            className="timeRow timeline advance"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (ready && !stepping && canStep) run.step(Number(amount))
+            }}
+          >
+            <input
+              aria-label="步进刻数"
+              title="输入 1 至 1,000,000 的整数，按 Enter 步进"
+              type="number"
+              min={1}
+              max={maxStep}
+              required
+              value={amount}
+              onFocus={(e) => e.currentTarget.select()}
+              disabled={!ready || stepping}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+            <span>gt</span>
+            <button type="submit" disabled={!ready || stepping || !canStep}>
+              步进
+            </button>
+            <button
+              type="button"
+              className="previousEvent"
+              disabled={!ready || stepping || !tick}
+              title={`回到上一个事件所在刻，最早回到 0 gt（目标 ${previous} gt）`}
+              onClick={() => run.seek(previous)}
+            >
+              上一个事件
+            </button>
+            <button
+              type="button"
+              disabled={!ready || stepping}
+              title="跳过空刻，停在下一个有计划刻、方块事件、状态变化或回放操作的游戏刻末"
+              onClick={() => run.seek('event')}
+            >
+              下一个事件
+            </button>
+          </form>
+          {notice && (
+            <div role="status" className="timeRow">
+              <span>{notice}</span>
+            </div>
+          )}
           <form
             className="timeRow timeline"
             onSubmit={(e) => {
@@ -821,14 +1123,22 @@ export type Access = {
   label: (id: string) => string
   select: (p: Part, focus: boolean) => void
 }
-const reviewText: Record<ReviewKind, string> = {
+export const reviewText: Record<ReviewKind, string> = {
   outside: '越界后停止运动，物品仍计入核算',
   portal: '船筏停在传送门，未跨维度运输',
+  itemPortal: '掉落物已进入下界传送门，未模拟另一维度的去向',
   stock: '库存或禁用槽未确认，操作已跳过',
-  special: '特殊容器暂不参与运输，保留物品',
+  special: '物品交互未执行，保留物品',
   physics: '实体运动已关闭，物品未抛出',
   transport: '物品运输未运行，跳过本次操作',
   box: '无法安全生成潜影盒掉落物，保留原状',
+  blastUnknown: '缺少抗爆数据，该方块按不可破坏处理',
+  blastMoving: '爆炸命中运动中的活塞结构，保留移动状态',
+  blastInventory: '容器已炸毁，库存或潜影盒数据不完整，未生成对应物品',
+  dropUnknown: '方块已破坏，未模拟该战利品表',
+  dropLimit: '运动实体已满，部分掉落物未生成',
+  gravityLimit: '运动实体已满，重力方块留在原处',
+  flowLimit: '新增水格已达上限，跳过该处扩散',
 }
 
 function CapacityPanel({ run, select, label, openScope }: Access & { openScope: () => void }) {
@@ -880,17 +1190,47 @@ function CapacityPanel({ run, select, label, openScope }: Access & { openScope: 
           <b>{failed ? '存在异常' : run.reviews.length ? '需复核' : '未记录异常'}</b>
         </div>
         <small>从初态累计，回退后同步重算。支持范围见「模拟可信度」。</small>
+        {run.noDrops && <small>破坏不生成掉落物 · 含容器内的物品</small>}
+        {run.seed !== undefined && <small>模拟种子 {run.seed}</small>}
+        {run.explosions && (
+          <div className="blastReport" data-blasts={run.blasts?.count ?? 0}>
+            <strong>
+              爆炸 {run.blasts?.count ?? 0} 次 · 破坏 {run.blasts?.destroyed ?? 0} 格 · 连锁点燃{' '}
+              {run.blasts?.chains ?? 0}
+            </strong>
+            {run.blasts && (
+              <>
+                <span>
+                  最近爆心 {run.blasts.last.center.map((n) => n.toFixed(2)).join(', ')} · 破坏{' '}
+                  {run.blasts.last.destroyed} 格
+                </span>
+                <span>
+                  实体受冲击 {run.blasts.pushed} 次 · 炸毁 {run.blasts.lost} 堆掉落物
+                </span>
+                {jump(run.blasts.last.tick)}
+              </>
+            )}
+          </div>
+        )}
         {run.reviews.map((r) => {
           const entity = r.kind === 'outside' || r.kind === 'portal'
-          const part = entity
-            ? r.index < 0
-              ? run.drops[~r.index]
-              : run.entities[r.index]
-            : run.blocks[r.index]
+          const part =
+            r.kind === 'itemPortal'
+              ? undefined
+              : entity
+                ? r.index < 0
+                  ? run.drops[~r.index]
+                  : run.entities[r.index]
+                : run.blocks[r.index]
           return (
             <div key={r.kind} className="reviewNote" data-review={r.kind}>
               <strong>
-                {reviewText[r.kind]} · {r.count} 次
+                {r.kind === 'special' && r.id === 'composter'
+                  ? '无法识别自定义堆肥规则，保留物品'
+                  : r.kind === 'special' && r.id === 'jukebox'
+                    ? '曲目或唱片机数据不完整，保留物品'
+                    : reviewText[r.kind]}{' '}
+                · {r.count} 次
               </strong>
               <span>
                 最近一次 · {label(r.id.includes(':') ? r.id : 'minecraft:' + r.id)} ·{' '}
@@ -936,8 +1276,8 @@ function CapacityPanel({ run, select, label, openScope }: Access & { openScope: 
       )}
       {fail && (
         <p className="simWarning" data-tnt-limit>
-          TNT 点燃因容量不足失败 {fail.count} 次。最近一次在 {fail.tick} gt，{xyzText(fail.pos)}。
-          {locate(fail.pos)}
+          TNT 点燃因容量不足失败 {fail.count} 次。最近一次在 {fail.tick} gt，
+          {xyzText(fail.pos)}。{locate(fail.pos)}
           {jump(fail.tick)}
         </p>
       )}
@@ -979,7 +1319,11 @@ export function SimulationPanel({
   openScope,
 }: Access & { openScope: () => void }) {
   const [query, setQuery] = useState('')
-  const inputs = run.blocks.filter((p) => isInput(component(simple(p.id)), simple(p.id)))
+  // Update control membership only on a blast or rewind, not every gt.
+  useSyncExternalStore(run.subscribe, () => run.blasts?.count ?? 0)
+  const inputs = run.blocks.filter(
+    (p) => !p.hidden && isInput(component(simple(p.id)), simple(p.id)),
+  )
   inputs.sort((a, b) => Number(a.id.endsWith(':observer')) - Number(b.id.endsWith(':observer')))
   const results = inputs.filter((p) =>
     (p.id + label(p.id) + xyzText(p.pos))
@@ -987,6 +1331,9 @@ export function SimulationPanel({
       .toLowerCase()
       .includes(query.toLowerCase().replaceAll(' ', '')),
   )
+  const pearl = useSyncExternalStore(run.subscribe, () => {
+    for (const [part, body] of run.bodyStates) if (body.pearl && !part.hidden) return part
+  })
   const { unsupported } = run.spec
   return (
     <>
@@ -995,21 +1342,39 @@ export function SimulationPanel({
         <small>实验性</small>
       </h3>
       <p>点选输入源可发送 0–1200 gt 脉冲。剖切只影响显示。</p>
+      {pearl && (
+        <button
+          className="wide"
+          onClick={() => {
+            run.pause()
+            select(pearl, false)
+          }}
+        >
+          查看珍珠弹道 <span aria-hidden="true">→</span>
+        </button>
+      )}
       <CapacityPanel run={run} label={label} select={select} openScope={openScope} />
       {!!run.merged && <p>模拟副本已合并 {run.merged} 个跨区域重复方块，原投影保持不变。</p>}
-      <p>活塞与更新顺序采用近似规则。待执行数仅统计电路和活塞事件。</p>
+      <p>活塞与更新顺序采用近似规则。待执行数统计电路、流体和活塞事件。</p>
       <InitialChecks run={run} select={select} />
       {run.refreshOnLoad && <p>已启用「载入时更新全部元件」。</p>}
       <ChunkPanel run={run} key={run.origin.join()} />
       <PositionScan run={run} label={label} select={select} />
       {run.spec.cells.some((c) => c.id === 'tnt') && (
         <p className="simWarning">
-          {run.physics
-            ? `TNT 复制为近似模拟，同时最多保留 ${primedLimit} 个已点燃的 TNT。80 gt 引信结束后移除实体，不破坏地形。`
-            : '实体运动已关闭，TNT 不会点燃。'}
+          {run.explosions
+            ? '爆炸破坏已启用，连锁引信为 10–29 gt。先按爆炸前的遮挡计算冲击，再破坏方块。'
+            : run.physics
+              ? `TNT 复制为近似模拟，同时最多保留 ${primedLimit} 个已点燃的 TNT。80 gt 引信结束后移除实体，不破坏地形。`
+              : '实体运动已关闭，TNT 不会点燃。'}
         </p>
       )}
-      {run.daylight && <p>正午遮光测试已启用，每 20 gt 按探测器上方一格重新设置信号。</p>}
+      {run.waterFlow && (
+        <p>动态水流与熔岩已启用。投影边界封闭，水流延迟 5 gt，主世界熔岩通常延迟 30 gt。</p>
+      )}
+      {run.daylight && (
+        <p>正午遮光测试已启用，每 20 gt 按投影内的遮挡和侧向采光重新设置信号。</p>
+      )}
       <button className="wide" onClick={openScope}>
         查看波形与断点 <span aria-hidden="true">→</span>
       </button>
@@ -1018,8 +1383,8 @@ export function SimulationPanel({
         <p>
           {run.physics ? (
             <>
-              载入时参与运动 {run.bodies.length} 个，静态 {run.entities.length - run.bodies.length}{' '}
-              个。可从「实体」中选择对象并设置速度。
+              载入时参与运动 {run.bodies.length} 个，静态{' '}
+              {run.entities.length - run.bodies.length} 个。可从「实体」中选择对象并设置速度。
             </>
           ) : (
             '本次模拟已关闭实体运动。'
@@ -1239,7 +1604,9 @@ function FlowPanel({ run, select, label }: Access) {
               <span>吸入</span>
             </div>
           </div>
-          {!!flow.placed && <p data-placed>发射器已放置 {flow.placed} 次（潜影盒、矿车或船）。</p>}
+          {!!flow.placed && (
+            <p data-placed>发射器已放置 {flow.placed} 次（潜影盒、矿车或船）。</p>
+          )}
           {!!flow.crafted && <p data-crafted>合成器已完成 {flow.crafted} 次合成。</p>}
           {!!atPortal.length && (
             <details data-portal-boats={atPortal.length}>
@@ -1276,7 +1643,9 @@ function FlowPanel({ run, select, label }: Access) {
           )}
         </>
       )}
-      {!!run.spec.excluded && <p>库存不全或类型暂不支持，{run.spec.excluded} 个容器保持静态。</p>}
+      {!!run.spec.excluded && (
+        <p>库存不全或类型暂不支持，{run.spec.excluded} 个容器保持静态。</p>
+      )}
     </>
   )
 }
@@ -1316,6 +1685,7 @@ function BudList({ run, select, label }: Access) {
   )
 }
 function pistonText(run: Session, i: number) {
+  if (run.blocks[i].hidden) return '已移除'
   const m = run.motion.get(i)
   if (!m) return run.levels[i] ? '已伸出' : '已收回'
   if (m.action === 'blocked') return '伸出受阻'
@@ -1386,7 +1756,7 @@ function PistonList({ run, label, select }: Access) {
 function QuickControl({ run, p }: { run: Session; p: Part }) {
   const k = component(simple(p.id))
   const active = useSyncExternalStore(run.subscribe, () =>
-    !run.snapshot().ready
+    !run.snapshot().ready || p.hidden
       ? undefined
       : k === 'hatch'
         ? p.state.open === 'true'
@@ -1423,7 +1793,62 @@ const states = {
   portal: '触及下界传送门',
 }
 const vectorText = (v: Vec) => v.map((n) => +n.toFixed(3)).join(' · ')
-function BodyInspector({ run, body }: { run: Session; body: BodyUpdate }) {
+const pearlSpeed = (v: Vec) =>
+  v
+    .map((n) => (n !== 0 && Math.abs(n) < 0.001 ? n.toExponential(2) : +n.toFixed(6)))
+    .join(' · ')
+type BodyInspectorProps = { run: Session; body: BodyUpdate; fitTrail: () => void }
+function PearlInspector({ run, body, fitTrail }: BodyInspectorProps) {
+  const { running, ready, tick } = run.snapshot()
+  const flight = body.pearl!
+  const { origin, boosts, lastBoost, hitTick, hitBlock, hitEntity, incoming } = flight
+  const range = Math.hypot(body.pos[0] - origin[0], body.pos[2] - origin[2])
+  return (
+    <div data-pearl={boosts}>
+      <div className="timeRow">
+        <strong>珍珠弹道</strong>
+        <span>受冲击 {boosts} 次</span>
+      </div>
+      <p data-range>
+        {boosts ? '首次受冲击后' : '起点至今'}水平射程 {range.toFixed(3)} 格
+      </p>
+      {flight.beforeBoost && flight.afterBoost && (
+        <p data-pearl-boost={lastBoost}>
+          {lastBoost} gt 冲击前后速度（格/gt）
+          <br />
+          冲击前　{pearlSpeed(flight.beforeBoost)}
+          <br />
+          冲击后　{pearlSpeed(flight.afterBoost)}
+        </p>
+      )}
+      {hitTick !== undefined && incoming && (
+        <p data-pearl-hit={hitTick}>
+          {hitTick} gt 命中
+          {hitBlock ? '方块 (' + hitBlock.join(', ') + ')' : '实体 #' + hitEntity}
+          <br />
+          命中前速度　{vectorText(incoming)} 格/gt
+        </p>
+      )}
+      {flight.exitVelocity && <p>越界前速度　{vectorText(flight.exitVelocity)} 格/gt</p>}
+      {flight.trail && flight.trail.length > 1 && (
+        <button className="wide" disabled={!ready} onClick={fitTrail}>
+          缩放到轨迹
+        </button>
+      )}
+      {lastBoost !== undefined && tick > lastBoost && (
+        <button
+          className="wide"
+          disabled={!ready || running}
+          onClick={() => run.seek(lastBoost)}
+        >
+          回到最近冲击 · {lastBoost} gt
+        </button>
+      )}
+      <p>{boosts ? '轨迹上的点标记每刻位置。' : ''}命中后保留标记，不模拟传送。</p>
+    </div>
+  )
+}
+function BodyInspector({ run, body, fitTrail }: BodyInspectorProps) {
   const { running, ready } = run.snapshot()
   const [values, edit] = useState(['', '', ''])
   const v = values.map((n, i) => (n === '' ? body.velocity[i] : Number(n))) as Vec
@@ -1435,6 +1860,7 @@ function BodyInspector({ run, body }: { run: Session; body: BodyUpdate }) {
         <span data-body-state={body.state}>{states[body.state]}</span>
       </div>
       <p data-body-pos>位置　{vectorText(body.pos)}</p>
+      {body.pearl && <PearlInspector run={run} body={body} fitTrail={fitTrail} />}
       {body.enabled !== undefined && (
         <p data-cart-enabled>
           漏斗矿车　
@@ -1453,6 +1879,7 @@ function BodyInspector({ run, body }: { run: Session; body: BodyUpdate }) {
           {body.cargo.reduce((n, it) => n + it.count, 0)} 件
         </p>
       )}
+      {body.block && <p data-falling={body.block}>下落方块　{body.block}</p>}
       {body.fuse !== undefined && <p>剩余引信　{body.fuse} gt</p>}
       {body.state === 'portal' ? (
         <p>已停止模拟。船和货物保留在此处，不参与跨维度运输。</p>
@@ -1477,7 +1904,11 @@ function BodyInspector({ run, body }: { run: Session; body: BodyUpdate }) {
               </label>
             ))}
           </div>
-          <p>每轴 ±4 格/gt，留空沿用当前速度。{running ? '先暂停再修改。' : ''}</p>
+          <p>
+            手动设置每轴 ±4 格/gt，留空沿用当前速度。
+            {body.pearl && '爆炸可使速度超过此范围。'}
+            {running ? '先暂停再修改。' : ''}
+          </p>
           <div className="timeRow">
             <button
               disabled={!ready || running || !valid}
@@ -1510,12 +1941,14 @@ export function LiveRows({ run, children }: { run: Session; children: () => Reac
 export function LiveInspector({
   run,
   p,
+  fitTrail,
   openScope,
   reveal,
   children,
 }: {
   run: Session
   p: Part
+  fitTrail: () => void
   openScope: () => void
   reveal: () => void
   children: () => ReactNode
@@ -1557,7 +1990,12 @@ export function LiveInspector({
         (p.hidden ? (
           <p>该实体已被移除或重置。</p>
         ) : body ? (
-          <BodyInspector run={run} key={run.generation + '-' + body.index} body={body} />
+          <BodyInspector
+            run={run}
+            key={run.generation + '-' + body.index}
+            body={body}
+            fitTrail={fitTrail}
+          />
         ) : (
           <p>该实体保持静止。</p>
         ))}
@@ -1571,14 +2009,26 @@ export function LiveInspector({
                   : '漏斗已解锁'
                 : k === 'piston'
                   ? '伸出状态'
-                  : k === 'lamp' || k === 'bulb' || k === 'furnace'
-                    ? '亮度状态'
-                    : '当前信号'}
+                  : k === 'jukebox'
+                    ? '播放信号'
+                    : k === 'composter'
+                      ? '堆肥等级'
+                      : k === 'lamp' || k === 'bulb' || k === 'furnace'
+                        ? '亮度状态'
+                        : k === 'leaves' || k === 'scaffold'
+                          ? '支撑距离'
+                          : k === 'bell'
+                            ? '受电状态'
+                            : '当前信号'}
             </strong>
             <b data-level={level}>{level}</b>
             {isInput(k, simple(p.id)) && <QuickControl run={run} p={p} />}
-            {k === 'repeater' && <button onClick={() => run.input(p, 'cycle')}>切换档位</button>}
-            {k === 'comparator' && <button onClick={() => run.input(p, 'cycle')}>切换模式</button>}
+            {k === 'repeater' && (
+              <button onClick={() => run.input(p, 'cycle')}>切换档位</button>
+            )}
+            {k === 'comparator' && (
+              <button onClick={() => run.input(p, 'cycle')}>切换模式</button>
+            )}
           </div>
           {k === 'analog' && (
             <label>
@@ -1601,10 +2051,35 @@ export function LiveInspector({
                 : ' · 波形记录动作开始时的状态'}
             </p>
           )}
+          {k === 'composter' && (
+            <p>
+              {level === 7
+                ? '发酵中，升至 7 级后等待 20 gt。'
+                : level === 8
+                  ? '已成熟，下方可取出 1 份骨粉。'
+                  : '从上方投入可堆肥物品，比较器读取当前等级。'}
+              {!run.transport && '已关闭物品运输。'}
+            </p>
+          )}
+          {k === 'jukebox' && (
+            <p data-jukebox>
+              {!run.spec.cells[i].stock
+                ? '曲目或库存未知。'
+                : p.items[0]
+                  ? (level ? '播放中' : '已停播') +
+                    ' · ' +
+                    simple(p.items[0].id) +
+                    ' · 比较器 ' +
+                    (songOf(p.items[0], mechanics(run.scene.version))?.signal ?? '?')
+                  : '唱片机为空。'}
+              {p.state.playlist_mode === 'true' && ' 上方单箱按槽位循环换碟。'}
+              {!run.transport && ' 已关闭物品运输。'}
+            </p>
+          )}
           {k === 'furnace' && (
             <p>
               {run.transport && run.spec.cells[i].stock
-                ? '上方进料，侧面供燃料，下方取成品。仅支持部分原版配方。波形用 15 表示点亮。'
+                ? '上方进料，侧面供燃料，下方取成品。波形用 15 表示点亮。'
                 : '本次熔炉库存保持静态。'}
             </p>
           )}
@@ -1619,14 +2094,17 @@ export function LiveInspector({
               剩余冷却{' '}
               {Math.max(
                 0,
-                (run.cooldowns.get(i) ?? run.spec.cells[i].stock!.readyAt) - run.snapshot().tick,
+                (run.cooldowns.get(i) ?? run.spec.cells[i].stock!.readyAt) -
+                  run.snapshot().tick,
               )}{' '}
               gt · 波形用 15 表示锁定
             </p>
           )}
           {k === 'crafter' && (
             <p data-crafter>
-              {p.state.crafting === 'true' ? '正在合成。' : '波形记录触发状态，通电 4 gt 后执行。'}
+              {p.state.crafting === 'true'
+                ? '正在合成。'
+                : '波形记录触发状态，通电 4 gt 后执行。'}
               {run.transport && run.spec.cells[i].stock?.crafter
                 ? '支持原木制板、木板合成箱子和空潜影盒。比较器按禁用槽与有物品的槽位总数输出。'
                 : '本次仅记录触发。'}
@@ -1656,7 +2134,11 @@ export function LiveInspector({
               gt
               <button
                 disabled={
-                  !ready || width === '' || !Number.isInteger(+width) || +width < 0 || +width > 1200
+                  !ready ||
+                  width === '' ||
+                  !Number.isInteger(+width) ||
+                  +width < 0 ||
+                  +width > 1200
                 }
                 onClick={() => run.input(p, 'pulse', +width)}
               >
@@ -1681,6 +2163,11 @@ export function LiveInspector({
       )}
       {i !== undefined && (
         <div className="timeRow updates">
+          {run.physics && gravityBlock(simple(p.id)) && (
+            <button disabled={!ready || p.hidden} onClick={() => run.input(p, 'update')}>
+              检查下落
+            </button>
+          )}
           {bud && (
             <button disabled={!ready} onClick={() => run.input(p, 'update')}>
               更新此方块

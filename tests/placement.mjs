@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import { chromium } from 'playwright-core'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
@@ -89,14 +90,19 @@ try {
     '上 → 北 → 西 → 自身 → 下 → 南 → 东',
   )
   await click('模拟')
-  await page.locator('.placement summary').first().click()
+  const origin = page.locator('.placement > summary').filter({ hasText: /^世界原点/ })
+  await origin.click()
   await xyz('Y').fill('2.5')
   assert(await button('应用并重置模拟').isDisabled())
   await set('Y', 202)
   await click('应用并重置模拟')
+  await click('取消')
+  assert.equal(await origin.innerText(), '世界原点 · 64, 179, 0')
+  await click('应用并重置模拟')
+  await click('清空记录并重置')
   await clock(0)
   await first(7)
-  await click('重置')
+  await resetSession(page)
   await clock(0)
   await first(7)
   await click('波形')

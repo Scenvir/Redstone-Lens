@@ -360,6 +360,18 @@ test('a real neighbor update primes TNT once, honors disabled physics and resets
   assert(frame.changes.find((c) => c.index === 0).hidden)
   for (let i = 0; i < 3; i++) core.request({ type: 'step', count: 20 })
   assert.equal(core.request({ type: 'step', count: 19 }).entities[0].fuse, 1)
+  const expiry = new DebuggerCore().request({
+    type: 'load',
+    cells,
+    probes: [],
+    replay: {
+      tick: 79,
+      actions: [{ type: 'input', index: 1, control: 'toggle', value: 0, tick: 0 }],
+      nextEvent: true,
+    },
+  })
+  assert.equal(expiry.tick, 80)
+  assert.ok(expiry.entities[0].removed)
   assert(core.request({ type: 'step', count: 1 }).entities[0].removed)
   assert.deepEqual(core.request({ type: 'reset' }).entities, [])
   const disabled = new Circuit(cells, [], { physics: false })

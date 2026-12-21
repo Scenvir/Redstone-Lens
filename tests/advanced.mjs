@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -174,7 +175,7 @@ try {
   await x.scrollIntoViewIfNeeded()
   await screenshot('small')
   await page.setViewportSize({ width: 1366, height: 840 })
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   await page.locator('[data-body-state="still"]').waitFor()
   assert.match(await page.locator('[data-body-pos]').textContent(), /3\.25/)
@@ -232,7 +233,7 @@ try {
     await tick(t)
   }
   await stock(20)
-  await click('重置')
+  await resetSession(page)
   await tick(0)
   await stock(0)
   await chooseEntity(6)

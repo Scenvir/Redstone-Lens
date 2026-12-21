@@ -10,13 +10,23 @@ import {
   recordLimit,
   type Recording,
 } from './recording'
+import { SeedPanel } from './seed-panel'
 import { Editor } from './editor'
 import { NewProject } from './new-project'
 import { useDraftSafety, WorkspaceHelp } from './draft-safety'
 import { createSchematic, exportSchematic, fileStem, type Blank } from './schematic'
 import { applyDraft, editDelta, type Draft } from './editing'
 import { demo } from './demo'
-import { Session, LiveInspector, LiveRows, SimulationPanel, Transport } from './playback'
+import { gravityBlock } from './gravity'
+import { canShed } from './fragile'
+import {
+  Session,
+  LiveInspector,
+  LiveRows,
+  SimulationPanel,
+  Transport,
+  ResetDialog,
+} from './playback'
 import { Scope, DebugPanel, Pins } from './scope'
 import { requireSimulationSize } from './limits'
 import { sensitivities, speeds, typing, type Flight } from './flight'
@@ -24,8 +34,10 @@ import { Metrics } from './metrics'
 import { Stage, download } from './stage'
 import { worldChunk } from './placement'
 import { iconRegion, Pack } from './assets'
+import { defaultSeed, validSeed } from './random'
 import { csvId, decode, simple, diff, signLines, type Scene, type Part } from './litematic'
 import { names, isStorage, color, xyzText } from './models'
+import { mechanics } from './vanilla'
 import { network, known } from './inspection'
 import { GlassControl, Slices, Tools, Store, Details, WorldOrigin, Coordinates } from './panels'
 import {
@@ -159,6 +171,10 @@ function App() {
   const { label: versionName, legacyThrow, fixedHitMargin } = rules(source.version, throwChoice)
   const [physics, setPhysics] = useState(true)
   const [transport, setTransport] = useState(true)
+  const [noDrops, setNoDrops] = useState(false)
+  const [explosions, setExplosions] = useState(false)
+  const [seedInput, setSeedInput] = useState('')
+  const [waterFlow, setWaterFlow] = useState(false)
   const [daylight, setDaylight] = useState(false)
   const [refreshOnLoad, setRefreshOnLoad] = useState(false)
   const [scopeOpen, setScopeOpen] = useState(false)
@@ -198,7 +214,12 @@ function App() {
   const [flight, setFlight] = useState<Flight['status']>()
   const [metrics, setMetrics] = useState(false)
   const flying = !!flight?.active
-  const blocked = creating || help || !!busy || manager || exportOpen || drag
+  const [reset, setReset] = useState<{ origin?: Filters['origin'] }>()
+  function requestReset(origin?: Filters['origin']) {
+    run?.pause()
+    setReset({ origin })
+  }
+  const blocked = !!reset || creating || help || !!busy || manager || exportOpen || drag
   const [cacheOK, cacheAvailable] = useState(true)
   const [rememberNext, setRememberNext] = useState(false)
   const [basePack, setBasePack] = useState<Pack>()
@@ -271,7 +292,11 @@ function App() {
   async function chooseSaved(entry: RecordInfo) {
     await action('正在加载本机材质…', async () => {
       const next = await restore(entry)
-      await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
+      await next.prepare(
+        data.parts.concat(other?.parts ?? []),
+        !!run,
+        run?.noDrops ? undefined : run?.scene.version,
+      )
       setLib(await saveLibrary({ ...lib, selected: entry.key }))
       setPack(next)
       setBasePack(next)
@@ -308,28 +333,109 @@ function App() {
   const hasTransport =
     hasOutput ||
     stores.some((p) =>
-      ['hopper', 'furnace', 'hopper_minecart', 'chest_minecart'].includes(simple(p.id)),
+      [
+        'hopper',
+        'furnace',
+        'blast_furnace',
+        'smoker',
+        'jukebox',
+        'hopper_minecart',
+        'chest_minecart',
+      ].includes(simple(p.id)),
     )
   const initialParts = run?.sourceParts ?? source.parts
-  const assessment = useMemo(
-    () => (editing ? undefined : assess(initialParts, physics, transport)),
-    [initialParts, physics, transport, editing],
+  const hasTnt = useMemo(
+    () => source.parts.some((p) => p.kind === 'block' && p.id === 'minecraft:tnt'),
+    [source],
   )
-  const hasTnt = useMemo(() => blocks.some((p) => p.id === 'minecraft:tnt'), [blocks])
+  const hasGravity = useMemo(
+    () => source.parts.some((p) => p.kind === 'block' && gravityBlock(simple(p.id))),
+    [source],
+  )
+  const canDrop = useMemo(
+    () =>
+      (waterFlow ||
+        source.parts.some(
+          (p) => p.id === 'minecraft:piston' || p.id === 'minecraft:sticky_piston',
+        )) &&
+      source.parts.some((p) => canShed(simple(p.id)) || p.id.endsWith('shulker_box')),
+    [waterFlow, source],
+  )
+  const useBlasts = physics && hasTnt && explosions
+  const showSeed = useMemo(
+    () =>
+      hasTnt ||
+      canDrop ||
+      hasTransport ||
+      source.parts.some(
+        (p) =>
+          p.id === 'minecraft:composter' ||
+          p.id === 'minecraft:crafter' ||
+          p.id.endsWith('_minecart') ||
+          p.id === 'minecraft:dispenser' ||
+          p.id === 'minecraft:dropper' ||
+          p.id.endsWith('shulker_box'),
+      ),
+    [source, hasTransport, hasTnt, canDrop],
+  )
+  const seed =
+    showSeed && seedInput !== '' ? Number(seedInput) : useBlasts ? defaultSeed : undefined
+  const invalidSeed =
+    seed !== undefined && (!validSeed(seed) || (seedInput !== '' && !/^\d+$/.test(seedInput)))
+  const assessment = useMemo(
+    () =>
+      editing
+        ? undefined
+        : assess(initialParts, physics, transport, source.version, {
+            waterFlow,
+            explosions: useBlasts,
+            daylight,
+            noDrops,
+            playerThrows: run?.playerThrows,
+          }),
+    [
+      initialParts,
+      physics,
+      transport,
+      editing,
+      source.version,
+      waterFlow,
+      useBlasts,
+      daylight,
+      noDrops,
+      run,
+    ],
+  )
+  const hasWater = useMemo(
+    () =>
+      source.parts.some(
+        (p) =>
+          [
+            'minecraft:water',
+            'minecraft:lava',
+            'minecraft:bubble_column',
+            'minecraft:dispenser',
+          ].includes(p.id) || p.state.waterlogged === 'true',
+      ),
+    [source],
+  )
   const hasDetector = useMemo(
     () => source.parts.some((p) => p.id === 'minecraft:daylight_detector'),
     [source],
   )
   function goods() {
-    return totals(stores.flatMap((p) => p.items.map((i) => [i.id, i.count] as [string, number])))
+    return totals(
+      stores.flatMap((p) => p.items.map((i) => [i.id, i.count] as [string, number])),
+    )
   }
   const live = (render: () => React.ReactNode) =>
     run ? <LiveRows run={run}>{render}</LiveRows> : render()
-  const materials = useMemo(() => {
+  function materials() {
+    if (run) return run.materials()
     const pairs = blocks.map((p) => [p.id, 1] as [string, number])
     if (data.lights) pairs.push(['minecraft:light', data.lights])
     return totals(pairs)
-  }, [blocks, data])
+  }
   const extent = useMemo(
     () =>
       !other
@@ -395,8 +501,8 @@ function App() {
       origin={f.origin}
       active={!!run}
       apply={(origin) => {
-        run?.reset(origin)
-        patch({ origin })
+        if (run) requestReset(origin)
+        else patch({ origin })
       }}
     />
   )
@@ -451,7 +557,11 @@ function App() {
   }
   useEffect(() => {
     try {
-      stage.current = new Stage(node.current!, (p, focus) => pickPart.current(p, focus), setFlight)
+      stage.current = new Stage(
+        node.current!,
+        (p, focus) => pickPart.current(p, focus),
+        setFlight,
+      )
     } catch {
       setError('无法启动 WebGL 2，请在 Chrome 或 Edge 中启用图形加速后重新打开。')
     }
@@ -549,8 +659,14 @@ function App() {
         投影保存版本 · {versionName ?? '未确认'}{' '}
         {source.version ? '(DataVersion ' + source.version + ')' : '（无版本号）'}
         <div>基础规则 · Java 版 26.4</div>
-        {physics && versionName === '1.21.4' && <div>掉落物竖直阻力采用 1.21.4 的计算精度。</div>}
-        <div>保存版本仅表示文件格式，机器的适用版本需另行验证。</div>
+        <div>
+          机制数据表 · Java {mechanics(source.version).name}
+          {!versionName && (source.version ? '（未精确匹配）' : '（默认）')}
+        </div>
+        {physics && versionName === '1.21.4' && (
+          <div>掉落物竖直阻力采用 1.21.4 的计算精度。</div>
+        )}
+        <div>唱片、配方、燃料、堆肥和树叶等按表选取。保存版本不能保证整机兼容。</div>
         {run && recordVersion && recordVersion !== lensVersion && (
           <p data-record-version={recordVersion}>
             这份记录由 Lens v{recordVersion} 保存。当前按 v{lensVersion}{' '}
@@ -582,33 +698,41 @@ function App() {
               ? legacyThrow + ' 先移动，再计算阻力和重力'
               : '现代规则先计算重力和阻力，再移动'}
             。实体命中判定{fixedHitMargin ? '外扩 0.3 格' : '随飞行时间外扩 0 至 0.3 格'}
-            。其他机制仍参考 Java 版 26.4。
+            。投掷物选项不改变其他机制的版本。
           </p>
         </>
       )}
       <details>
         <summary>
-          模拟可信度 ·{' '}
-          {assessment.groups.length ? assessment.groups.length + ' 类限制' : '未发现已知风险项'}
+          模拟可信度 · {assessment.limits ? assessment.limits + ' 类需复核' : '查看模拟范围'}
+          {assessment.settings > 0 && ' · ' + assessment.settings + ' 类受设置影响'}
         </summary>
-        <p>
-          按投影初态检查，同一对象可涉及多项。更新顺序、活塞和碰撞仍有近似，关键时序请在原版复核。
-        </p>
+        <p>只检查投影初态和模拟选项。运行中的异常见「运行摘要」。样例通过不保证整机一致。</p>
+        {assessment.notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
         {live(() =>
-          assessment.groups.map(([message, { count, index }]) => {
-            const p = data.parts[index]
-            return (
-              <button key={message} disabled={!!p.hidden} onClick={() => select(p, true)}>
-                <span>
-                  {message} × {count}
-                </span>
-                <small>
-                  {p.hidden ? '示例已移除' : '定位示例'} · {label(p.id)} · 初始{' '}
-                  {xyzText(initialParts[index].pos)}
-                </small>
-              </button>
-            )
-          }),
+          assessment.sections.map(({ kind, label: heading, entries }) => (
+            <div key={kind} data-assessment={kind}>
+              <strong>
+                {heading} · {entries.length} 类
+              </strong>
+              {entries.map(([message, { count, index }]) => {
+                const p = data.parts[index]
+                return (
+                  <button key={message} disabled={!!p.hidden} onClick={() => select(p, true)}>
+                    <span>
+                      {message} × {count}
+                    </span>
+                    <small>
+                      {p.hidden ? '示例已移除' : '定位示例'} · {label(p.id)} · 初始{' '}
+                      {xyzText(initialParts[index].pos)}
+                    </small>
+                  </button>
+                )
+              })}
+            </div>
+          )),
         )}
       </details>
     </div>
@@ -658,7 +782,9 @@ function App() {
     let live = true
     const before = pack.images.size
     const delta =
-      prepared.current?.pack === pack ? editDelta(source.parts, prepared.current.parts) : undefined
+      prepared.current?.pack === pack
+        ? editDelta(source.parts, prepared.current.parts)
+        : undefined
     prepared.current = { pack, parts: source.parts }
     void pack
       .prepare(delta?.added ?? source.parts)
@@ -695,6 +821,10 @@ function App() {
     setTransport(saved.transport)
     setRefreshOnLoad(saved.refreshOnLoad)
     setDaylight(saved.daylight)
+    setWaterFlow(!!saved.waterFlow)
+    setExplosions(!!saved.explosions)
+    setNoDrops(!!saved.noDrops)
+    setSeedInput(saved.seed?.toString() ?? '')
     setThrowChoice(saved.throwChoice)
   }
   async function startSession(
@@ -706,7 +836,9 @@ function App() {
     savedVersion?: string,
   ) {
     requireSimulationSize(target.parts.length)
-    if (pack) await pack.prepare(target.parts, true)
+    if (!saved && invalidSeed) throw Error('模拟种子应为 0 到 4294967295 的整数。')
+    const suppressDrops = saved ? !!saved.noDrops : physics && noDrops
+    if (pack) await pack.prepare(target.parts, true, suppressDrops ? undefined : target.version)
     const session = new Session(
       target,
       saved?.physics ?? physics,
@@ -722,9 +854,12 @@ function App() {
       saved?.daylight ?? (hasDetector && daylight),
       filters.origin,
       saved?.refreshOnLoad ?? refreshOnLoad,
-      saved ? rules(target.version, saved.throwChoice).legacyThrow : legacyThrow,
+      saved?.throwChoice ?? throwChoice,
       saved,
-      rules(target.version, saved?.throwChoice ?? throwChoice).fixedHitMargin,
+      saved ? !!saved.waterFlow : hasWater && waterFlow,
+      saved ? !!saved.explosions : useBlasts,
+      saved ? saved.seed : seed,
+      suppressDrops,
     )
     if (saved) {
       const controller = new AbortController()
@@ -783,6 +918,10 @@ function App() {
       physics,
       transport,
       daylight: hasDetector && daylight,
+      ...(physics && noDrops ? { noDrops: true } : {}),
+      ...(useBlasts ? { explosions: true } : {}),
+      ...(seed !== undefined && !invalidSeed ? { seed } : {}),
+      ...(hasWater && waterFlow ? { waterFlow: true } : {}),
       refreshOnLoad,
       throwChoice,
       initialChunks: {},
@@ -793,14 +932,21 @@ function App() {
     }
   }
   function saveRecording() {
+    writeRecording()
+  }
+  function writeRecording(sample?: Recording) {
     void action('正在保存模拟记录…', async () => {
-      const record: Recording = run ? await run.recording(throwChoice, scopeOpen) : editRecord()
+      const record: Recording =
+        sample ?? (run ? await run.recording(throwChoice, scopeOpen) : editRecord())
       if (draft.past.length) record.edits = draft.past
       const bytes = await encodeRecording(source.name, originalFile.current, record)
       const name = fileStem(source.name)
       download(
         new Blob([bytes], { type: 'application/octet-stream' }),
-        name + (run ? '-' + record.tick + 'gt' : '-edited') + '.lens',
+        name +
+          (sample ? '-seed-' + sample.seed : '') +
+          (run ? '-' + record.tick + 'gt' : '-edited') +
+          '.lens',
       )
       safety.markSaved(draft)
     })
@@ -817,16 +963,27 @@ function App() {
     if (!basePack || pack === basePack) return
     // The previous atlas and icon bitmaps have already been disposed.
     const next = new Pack(basePack.title, basePack.files)
-    await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
+    await next.prepare(
+      data.parts.concat(other?.parts ?? []),
+      !!run,
+      run?.noDrops ? undefined : run?.scene.version,
+    )
     setBasePack(next)
     setPack(next)
     manage(false)
     if (cacheOK && lib.selected === pack?.version + '-' + pack?.title) {
-      const selected = lib.list.find((e) => e.version === next.version && e.title === next.title)
+      const selected = lib.list.find(
+        (e) => e.version === next.version && e.title === next.title,
+      )
       setLib(await saveLibrary({ ...lib, selected: selected?.key ?? '' }))
     }
   }
-  async function load(input?: File | Blank, compare = false, overlay = false, recovered = false) {
+  async function load(
+    input?: File | Blank,
+    compare = false,
+    overlay = false,
+    recovered = false,
+  ) {
     if (!input || busy) return
     const fresh = !(input instanceof File)
     if (
@@ -857,7 +1014,11 @@ function App() {
           bytes,
           overlay ? basePack : undefined,
         )
-        await next.prepare(data.parts.concat(other?.parts ?? []), !!run)
+        await next.prepare(
+          data.parts.concat(other?.parts ?? []),
+          !!run,
+          run?.noDrops ? undefined : run?.scene.version,
+        )
         if (!overlay) setBasePack(next)
         setPack(next)
         manage(false)
@@ -883,7 +1044,9 @@ function App() {
         return
       }
       if (!/\.litematic$/i.test(file.name))
-        throw Error(compare ? '请选择 .litematic 投影' : '请选择 .litematic 投影或 .lens 模拟记录')
+        throw Error(
+          compare ? '请选择 .litematic 投影' : '请选择 .litematic 投影或 .lens 模拟记录',
+        )
       const next = decode(bytes, file.name)
       const entry =
         lib.auto &&
@@ -978,6 +1141,9 @@ function App() {
           p.id +
           xyzText(p.pos) +
           (p.nbt?.Item?.id ?? '') +
+          (typeof p.nbt?.BlockState?.Name === 'string'
+            ? p.nbt.BlockState.Name + label(p.nbt.BlockState.Name)
+            : '') +
           p.items.map((i) => i.id + label(i.id)).join()
         )
           .toLowerCase()
@@ -991,6 +1157,10 @@ function App() {
             {glyph(p.id)}
             <span>
               {label(p.id)}
+              {p.id === 'minecraft:falling_block' &&
+                typeof p.nbt?.BlockState?.Name === 'string' && (
+                  <small>{label(p.nbt.BlockState.Name)}</small>
+                )}
               {p.nbt?.Item?.id && (
                 <small>
                   {label(p.nbt.Item.id)} × {p.nbt.Item.count ?? p.nbt.Item.Count ?? 1}
@@ -1015,7 +1185,11 @@ function App() {
   const filterBox = (
     <label className="search">
       <Icon name="search" />
-      <input placeholder="搜索名称、ID 或坐标" value={q} onChange={(e) => search(e.target.value)} />
+      <input
+        placeholder="搜索名称、ID 或坐标"
+        value={q}
+        onChange={(e) => search(e.target.value)}
+      />
     </label>
   )
   function inspector(p: Part) {
@@ -1045,7 +1219,9 @@ function App() {
           <details open>
             <summary>版本对照 · 当前坐标</summary>
             {[data, other].map((src, i) => {
-              const obj = src.parts.find((v) => v.kind === 'block' && v.pos.join() === p.pos.join())
+              const obj = src.parts.find(
+                (v) => v.kind === 'block' && v.pos.join() === p.pos.join(),
+              )
               return (
                 <section key={i}>
                   <h3>
@@ -1113,7 +1289,9 @@ function App() {
         {p.nbt && (
           <details>
             <summary>{p.synthetic ? '模拟' : '原始'} NBT 数据</summary>
-            <pre>{JSON.stringify(run?.originalNBT.get(p) ?? p.nbt, null, 2).slice(0, 32000)}</pre>
+            <pre>
+              {JSON.stringify(run?.originalNBT.get(p) ?? p.nbt, null, 2).slice(0, 32000)}
+            </pre>
           </details>
         )}
       </>
@@ -1134,6 +1312,18 @@ function App() {
         void load(e.dataTransfer.files[0])
       }}
     >
+      {run && reset && (
+        <ResetDialog
+          run={run}
+          origin={reset.origin}
+          close={() => setReset(undefined)}
+          confirm={() => {
+            run.reset(reset.origin)
+            if (reset.origin) patch({ origin: reset.origin })
+            setReset(undefined)
+          }}
+        />
+      )}
       <input ref={fileInput} {...pick('file')} />
       <input ref={jarInput} {...pick('jar')} />
       <input ref={cmpInput} {...pick('diff')} />
@@ -1196,7 +1386,7 @@ function App() {
               <button onClick={() => void save(true)}>旋转视频 WebM</button>
               <button
                 onClick={() => {
-                  exportList(data, materials, goods())
+                  exportList(data, materials(), goods())
                   menu(false)
                 }}
               >
@@ -1226,7 +1416,10 @@ function App() {
       </header>
       <div className="body">
         <div className="workspace">
-          <section className={editing ? 'viewer editing' : 'viewer'} onClick={() => menu(false)}>
+          <section
+            className={editing ? 'viewer editing' : 'viewer'}
+            onClick={() => menu(false)}
+          >
             <div id="stage" ref={node}>
               {flying && <div aria-hidden="true" className="reticle" />}
               {run && scopeOpen && <Pins run={run} stage={stage.current} f={f} />}
@@ -1238,7 +1431,11 @@ function App() {
                 ['front', '正视'],
                 ['side', '侧视'],
               ].map(([k, t]) => (
-                <button key={k} aria-pressed={!flying && k === view} onClick={() => focusView(k)}>
+                <button
+                  key={k}
+                  aria-pressed={!flying && k === view}
+                  onClick={() => focusView(k)}
+                >
                   {t}
                 </button>
               ))}
@@ -1480,6 +1677,17 @@ function App() {
               ))}
             </nav>
             <article>
+              {run && (
+                <div hidden={tab !== 5}>
+                  <SeedPanel
+                    key={run.origin.join()}
+                    run={run}
+                    throwChoice={throwChoice}
+                    scopeOpen={scopeOpen}
+                    save={writeRecording}
+                  />
+                </div>
+              )}
               {tab === 5 &&
                 (run ? (
                   <>
@@ -1491,6 +1699,10 @@ function App() {
                     <p>
                       记录包含投影及完整时间轴，拖入即可继续模拟。分享前请检查告示牌、容器和实体数据。
                     </p>
+                    <button className="resetSession" onClick={() => requestReset()}>
+                      重置模拟…
+                    </button>
+                    <p>重置会清空回放。只想重看时，请用播放栏的「回到开头」。</p>
                     <SimulationPanel
                       run={run}
                       label={label}
@@ -1509,7 +1721,7 @@ function App() {
                         启动和回放会复制整份投影，内存占用较高。剖切只影响显示。只查电路时可关闭实体运动和物品运输。
                       </p>
                     )}
-                    <p>模拟以 Java 版 26.4 默认规则为参考。导入 JAR 只更换材质和模型。</p>
+                    <p>导入 JAR 只更换材质和模型，不切换模拟版本。</p>
                     {confidence}
                     {placement}
                     <label className="physicsOption">
@@ -1537,7 +1749,11 @@ function App() {
                         模拟物品运输
                       </label>
                     )}
-                    {(!!entities.length || hasTnt || (hasOutput && transport)) && (
+                    {(!!entities.length ||
+                      hasGravity ||
+                      hasTnt ||
+                      canDrop ||
+                      (hasOutput && transport)) && (
                       <label className="physicsOption">
                         <input
                           type="checkbox"
@@ -1547,8 +1763,61 @@ function App() {
                         模拟实体运动
                       </label>
                     )}
+                    {hasGravity && (
+                      <p>
+                        实体运动开启时，沙子等方块失去支撑后会下落。要检查初始悬空方块，请勾选「载入时更新全部元件」。
+                      </p>
+                    )}
+                    {physics && (hasTnt || canDrop || hasGravity || !!entities.length) && (
+                      <>
+                        <label className="physicsOption">
+                          <input
+                            type="checkbox"
+                            checked={noDrops}
+                            onChange={(e) => setNoDrops(e.target.checked)}
+                          />
+                          破坏不生成掉落物
+                        </label>
+                        <p>
+                          {noDrops
+                            ? '方块和矿车被破坏时，连同库存一起消失。下落方块无法放置时也会消失。已有物品和正常投掷不受此开关影响。'
+                            : '爆炸、活塞挤压、水流冲刷和失去支撑可产生掉落物。'}
+                        </p>
+                      </>
+                    )}
+                    {hasTnt && physics && (
+                      <>
+                        <label className="physicsOption">
+                          <input
+                            type="checkbox"
+                            checked={explosions}
+                            onChange={(e) => setExplosions(e.target.checked)}
+                          />
+                          模拟爆炸破坏
+                        </label>
+                        {explosions && (
+                          <p>爆炸会推动附近的实体、破坏地形和已有的掉落物，并连锁点燃 TNT。</p>
+                        )}
+                      </>
+                    )}
                     {hasTnt && !physics && (
                       <p className="simWarning">关闭实体运动后，TNT 不会点燃。</p>
+                    )}
+                    {hasWater && (
+                      <>
+                        <label className="physicsOption">
+                          <input
+                            type="checkbox"
+                            checked={waterFlow}
+                            onChange={(e) => setWaterFlow(e.target.checked)}
+                          />
+                          动态水流与熔岩
+                        </label>
+                        <p>
+                          水流延迟 5 gt，主世界熔岩通常延迟 30
+                          gt。投影边界封闭，截取水道可能改变流向。
+                        </p>
+                      </>
                     )}
                     {hasDetector && (
                       <>
@@ -1562,11 +1831,49 @@ function App() {
                         </label>
                         <p>
                           每 20 gt
-                          检查阳光探测器正上方一格，模拟露天或单格遮挡。关闭时可手动调节信号。
+                          计算正午遮光和屋檐侧向采光，投影外视为露天。关闭时可手动调节信号。
                         </p>
                       </>
                     )}
-                    <button className="primary simStart" onClick={simulate}>
+                    {showSeed && (
+                      <>
+                        <div className="seedChoice">
+                          <label>
+                            模拟种子
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={seedInput}
+                              placeholder={String(defaultSeed)}
+                              onChange={(e) => setSeedInput(e.target.value)}
+                              aria-invalid={invalidSeed}
+                            />
+                          </label>
+                          <button
+                            onClick={() =>
+                              setSeedInput(
+                                String(crypto.getRandomValues(new Uint32Array(1))[0]),
+                              )
+                            }
+                          >
+                            换种子
+                          </button>
+                        </div>
+                        {invalidSeed ? (
+                          <p className="simWarning">请输入 0 到 4294967295 的整数。</p>
+                        ) : (
+                          <p>
+                            影响
+                            TNT、选槽、抛射和堆肥等随机结果。留空使用默认设置，回放保留本次设置。
+                          </p>
+                        )}
+                      </>
+                    )}
+                    <button
+                      className="primary simStart"
+                      onClick={simulate}
+                      disabled={invalidSeed}
+                    >
                       模拟当前投影
                     </button>
                     <button className="wide" onClick={() => fileInput.current?.click()}>
@@ -1575,7 +1882,8 @@ function App() {
                     <h3>模拟范围</h3>
                     <p>
                       在输入源设置 0 gt
-                      脉冲，观察同刻变化。选中活塞、投掷器或发射器，可检查准连接与等待更新的 BUD。
+                      脉冲，观察同刻变化。选中活塞、投掷器或发射器，可检查准连接与等待更新的
+                      BUD。
                     </p>
                     <p>
                       活塞最多推拉 12
@@ -1620,6 +1928,10 @@ function App() {
                     <LiveInspector
                       run={run}
                       p={sel}
+                      fitTrail={() => {
+                        if (!included(sel, f)) select(sel, true)
+                        stage.current?.fitTrail(sel)
+                      }}
                       openScope={openScope}
                       reveal={() => setScopeOpen(true)}
                     >
@@ -1654,7 +1966,9 @@ function App() {
                       </details>
                     )}
                     {!!data.lights && (
-                      <p>已隐藏 {data.lights} 个隐形光源。材料清单保留数量，差异视图忽略光源。</p>
+                      <p>
+                        已隐藏 {data.lights} 个隐形光源。材料清单保留数量，差异视图忽略光源。
+                      </p>
                     )}
                     <dl>
                       <dt>尺寸 XYZ</dt>
@@ -1687,10 +2001,10 @@ function App() {
                 <>
                   {filterBox}
                   {live(() =>
-                    [materials, goods()].map((list, i) => (
+                    [materials(), goods()].map((list, i) => (
                       <section key={i}>
                         <h3>
-                          {i ? '容器填充物' : '投影方块'}
+                          {i ? '容器填充物' : run ? '当前方块' : '投影方块'}
                           <b>{list.reduce((s, it) => s + it[1], 0)}</b>
                         </h3>
                         {list
@@ -1706,7 +2020,9 @@ function App() {
                                 select(
                                   i
                                     ? stores.find((p) => p.items.some((it) => it.id === id))
-                                    : blocks.find((p) => p.id === id),
+                                    : (run?.blocks ?? blocks).find(
+                                        (p) => !p.hidden && p.id === id,
+                                      ),
                                   true,
                                 )
                               }
@@ -1720,7 +2036,8 @@ function App() {
                     )),
                   )}
                   <p>
-                    方块按投影 ID 统计，含流体和多方块结构的各部分。库存统计
+                    方块按{run ? '当前模拟状态' : '投影 ID'}
+                    统计，含流体和多方块结构的各部分。库存统计
                     {run ? '当前模拟中' : '文件中记录的'}容器的直接内容，不含在途掉落物。
                   </p>
                 </>
@@ -1803,7 +2120,9 @@ function App() {
                   <Button icon="close" tip="卸载材质" run={() => void unload()} />
                 </>
               ) : (
-                <button onClick={() => manage(true)}>加载本机游戏 JAR 可显示原版方块材质</button>
+                <button onClick={() => manage(true)}>
+                  加载本机 JAR 可显示原版方块与掉落物材质
+                </button>
               )}
             </div>
           </aside>
@@ -1887,7 +2206,9 @@ function App() {
             </p>
             {!!pack?.overlayFiles && (
               <div className="cacheRow">
-                <span>已读取 {pack.overlayFiles} 个资源文件，实际显示取决于投影用到的材质。</span>
+                <span>
+                  已读取 {pack.overlayFiles} 个资源文件，实际显示取决于投影用到的材质。
+                </span>
                 <button onClick={() => void action('正在恢复基础材质…', restoreBase)}>
                   恢复基础材质
                 </button>

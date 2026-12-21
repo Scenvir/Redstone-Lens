@@ -1,11 +1,24 @@
 export type Position = [number, number, number]
 export type ThrowChoice = 'auto' | 'modern' | '1.21.4' | '1.21.1' | '1.20.1'
+export interface PearlThrow {
+  feet: Position
+  yaw: number
+  pitch: number
+  crouching?: boolean
+  velocity?: Position
+  onGround?: boolean
+  seed?: number
+}
 export interface OpenOptions {
   tick?: number
   origin?: Position
   physics?: boolean
   transport?: boolean
   daylight?: boolean
+  explosions?: boolean
+  noDrops?: boolean
+  seed?: number
+  waterFlow?: boolean
   refreshOnLoad?: boolean
   throwChoice?: ThrowChoice
 }
@@ -20,10 +33,24 @@ export interface Entity {
   state: 'still' | 'air' | 'ground' | 'water' | 'bubble' | 'rail' | 'hit' | 'outside' | 'portal'
   pos: Position
   velocity: Position
+  pearl?: {
+    origin: Position
+    boosts: number
+    lastBoost?: number
+    beforeBoost?: Position
+    afterBoost?: Position
+    trail?: Position[]
+    hitTick?: number
+    incoming?: Position
+    exitVelocity?: Position
+    hitBlock?: Position
+    hitEntity?: number
+  }
   item?: Stack
   cargo?: Stack[]
   enabled?: boolean
   fuse?: number
+  block?: string
 }
 export type Phase = 'load' | 'NTE' | 'fluid' | 'BE' | 'E' | 'TE' | 'input' | 'check'
 export interface Supply {
@@ -78,7 +105,12 @@ export interface History {
   dropped: number
   initial: number
   events: ProbeEvent[]
-  rows: { event: ProbeEvent; output: number; removed: Supply[]; changed: boolean }[]
+  rows: {
+    event: ProbeEvent
+    output: number
+    removed: Supply[]
+    changed: boolean
+  }[]
   pulses: { rise: number; width: number }[]
   rhythm?: { period: number; width: number; cycles: number; duty: number }
 }
@@ -121,6 +153,18 @@ export interface Info {
   physics: boolean
   transport: boolean
   daylight: boolean
+  explosions: boolean
+  noDrops: boolean
+  seed: number
+  blasts?: {
+    count: number
+    destroyed: number
+    chains: number
+    pushed: number
+    lost: number
+    last: { tick: number; center: Position; destroyed: number }
+  }
+  waterFlow: boolean
   refreshOnLoad: boolean
   throwChoice: ThrowChoice
   tick: number
@@ -138,13 +182,93 @@ export interface Snapshot {
   readonly tick: number
   readonly [snapshotBrand]: true
 }
+export interface DoorOptions {
+  input: Position
+  from: Position
+  to: Position
+  axis?: 0 | 1 | 2
+  widths?: [number, number]
+  drive?: 'lever' | 'note' | 'pulse'
+  cycles?: number
+  maxPeriod?: number
+  minHold?: number
+}
+export interface DoorPass {
+  width: number | null
+  ok: true
+  status: 'pass'
+  period: number
+  reached: number
+  hold: number
+}
+export interface DoorFailure {
+  width: number | null
+  ok: false
+  status: 'missed' | 'brief' | 'changed' | 'timeout'
+  cycle: number
+  reached?: number
+  hold: number
+  best: number
+  blocked: number
+  pending: number
+  failedAt: number
+  difference?: {
+    field: 'block' | 'state' | 'signal' | 'inventory'
+    index: number
+    id: string
+    from: Position
+    to: Position
+  }
+}
+export interface DoorReport {
+  config: Required<Omit<DoorOptions, 'widths'>> & {
+    widths: [number, number] | null
+  }
+  origin: Position
+  start: number
+  total: number
+  initialBlocked: number
+  version: string
+  dataVersion: number
+  unknownInventories: number
+  excludedInventories: number
+  trials: (DoorPass | DoorFailure)[]
+  fastest?: DoorPass
+  tolerant?: DoorPass & { sequence: number[] }
+  failure?: DoorFailure
+  replay(name: 'fastest' | 'tolerant' | 'failure'): Promise<Uint8Array>
+}
+export interface SeedOptions {
+  start: number
+  count: number
+  tick: number
+  stride?: number
+  goal?: { mode: 'clear' | 'restore'; from: Position; to?: Position }
+}
+export interface SeedReport {
+  config: SeedOptions
+  trials: {
+    seed: number
+    blasts: number
+    destroyed: number
+    remaining?: number
+    differences?: number
+    first?: Position
+    warnings: string[]
+  }[]
+  frequencies: { pos: Position; count: number }[]
+  replay(seed: number): Promise<Uint8Array>
+}
 export interface Session {
   readonly tick: number
+  readonly pending: number
+  readonly movingPistons: number
   readonly probes: Block[]
   info(): Info
   at(x: number, y: number, z: number): Block | undefined
   find(id: string): Block[]
   entities(): Entity[]
+  throwPearl(player: PearlThrow): number
   launch(index: number, velocity: Position): void
   byIndex(index: number): Block
   probe(block: Block): Block
@@ -165,7 +289,12 @@ export interface Session {
   scan(
     axis: 0 | 1 | 2,
     stride?: number,
-  ): { origin: Position; difference?: { tick: number; index: number; pos: Position } }[]
+  ): {
+    origin: Position
+    difference?: { tick: number; index: number; pos: Position }
+  }[]
+  scanSeeds(options: SeedOptions): SeedReport
+  scanDoor(options: DoorOptions): DoorReport
   serialize(): Promise<Uint8Array>
 }
 export const Lens: {

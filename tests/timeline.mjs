@@ -1,6 +1,7 @@
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
-import { fixture, timingDemo } from './fixtures.mjs'
+import { fixture, timingDemo, playlistDemo, sluice, blastDemo } from './fixtures.mjs'
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
@@ -52,8 +53,100 @@ try {
       }, n / 2)
     await tick(target)
   }
+  await start(fixture(blastDemo()))
+  const seed = p.getByLabel('模拟种子', { exact: true })
+  await p.getByLabel('模拟爆炸破坏').check()
+  await seed.fill('4294967296')
+  assert.ok(await button('模拟当前投影').isDisabled())
+  await click('换种子')
+  assert.ok(Number(await seed.inputValue()) <= 4294967295)
+  await seed.fill('0')
+  await run()
+  await p.locator('.inputRow .switchInput').first().click()
+  await advance(80, 80)
+  await p.locator('[data-blasts="1"]').waitFor()
+  await click('下一个事件')
+  await tick(92)
+  await p.locator('[data-blasts="2"]').waitFor()
+  await click('上一个事件')
+  await tick(80)
+  await p.locator('[data-blasts="1"]').waitFor()
+  await seek(79)
+  await p.locator('[data-blasts="0"]').waitFor()
+  assert.equal(await p.locator('.transport').getByText(/重置/).count(), 0)
+  await click('重置模拟…')
+  const dialog = p.getByRole('dialog')
+  await dialog.waitFor()
+  assert.match(await dialog.innerText(), /92 gt.*1 次操作/)
+  assert.equal(await p.locator(':focus').innerText(), '取消')
+  await p.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await tick(79)
+  await click('回到开头')
+  await tick(0)
+  assert.equal(await p.getByLabel('模拟时间轴').getAttribute('max'), '92')
+  await seek(92)
+  await p.locator('[data-blasts="2"]').waitFor()
+  console.log('PASS TNT seed, chain, destruction and rewind')
+  await start(fixture(sluice()))
+  await p.getByLabel('动态水流与熔岩').check()
+  await run()
+  for (const n of [5, 10, 15]) {
+    await click('下一个事件')
+    await tick(n)
+  }
+  await click('上一个事件')
+  await tick(10)
+  await click('下一个事件')
+  await tick(15)
+  await seek(0)
+  await click('下一个事件')
+  await tick(5)
+  console.log('PASS water flow event steps, rewind and reset')
   await start(fixture(timingDemo()))
   await run()
+  const amount = p.getByLabel('步进刻数')
+  for (const width of [990, 1366]) {
+    await p.setViewportSize({ width, height: 900 })
+    const row = p.locator('.transport .advance')
+    assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await p.locator('.transport').screenshot({ path: 'test-output/step-' + width + '.png' })
+  }
+  for (const invalid of ['', '0', '-1', '1.5', '1000001']) {
+    await amount.fill(invalid)
+    assert.equal(await button('步进').isDisabled(), true)
+  }
+  await amount.fill('47')
+  await amount.press('Enter')
+  await tick(47)
+  await click('下一个事件')
+  await p.locator('.transport [role=status]').waitFor()
+  await tick(47)
+  await click('开启')
+  await click('下一个事件')
+  await tick(49)
+  await seek(0)
+  await amount.fill('50')
+  await click('步进')
+  await tick(50)
+  await click('上一个事件')
+  await tick(49)
+  await click('上一个事件')
+  await tick(47)
+  await click('上一个事件')
+  await tick(0)
+  await amount.fill('1000000')
+  await click('步进')
+  await click('暂停')
+  await p.waitForFunction(() =>
+    document.querySelector('.transport .timeRow span').textContent.includes('已暂停'),
+  )
+  assert.ok(parseInt(await p.locator('[data-clock]').textContent()) < 1000000)
+  await resetSession(p)
+  await tick(0)
+  await amount.fill('47')
+  await button('运行').waitFor()
+  console.log('PASS custom step, validation, idle event and rewind')
   await click('波形')
   const coord = p.getByLabel('探针坐标')
   for (const pos of ['0,1,0', '6,1,0']) {
@@ -65,11 +158,29 @@ try {
   await click('模拟')
   await click('开启')
   await p.locator('.breakHit').waitFor()
-  await advance(4, 4)
+  await click('下一个事件')
+  await tick(2)
+  assert.deepEqual(await read(), ['15', '15'])
+  await advance(2, 4)
   await click('关闭')
   await p.locator('.breakHit').waitFor()
   await advance(8, 12)
   assert.deepEqual(await read(), ['0', '0'])
+  for (const t of [10, 6, 4, 2, 0]) {
+    await click('上一个事件')
+    await tick(t)
+  }
+  await click('步进')
+  await tick(4)
+  await p.locator('.breakHit').waitFor()
+  assert.equal(await amount.inputValue(), '47')
+  for (const t of [6, 10]) {
+    await click('下一个事件')
+    await tick(t)
+  }
+  await click('末尾 12 gt')
+  await tick(12)
+  console.log('PASS previous/next event, replayed input and interrupted manual step')
   await p.getByLabel('查看历史刻').fill('2')
   await tick(12)
   await click('回到此刻')
@@ -113,11 +224,66 @@ try {
   await click('+1 gt')
   await tick(8)
   assert.equal(await tile.getAttribute('data-mode'), 'full')
-  await click('重置')
+  await resetSession(p)
   await tick(0)
   assert.equal(await p.getByLabel('模拟时间轴').getAttribute('max'), '0')
   assert.deepEqual(await read(), ['0', '0'])
   console.log('PASS waveform restore, breakpoint, branching, chunk replay and reset')
+  const hopper = (y, Items) => ({
+    kind: 'block',
+    id: 'minecraft:hopper',
+    pos: [0, y, 0],
+    state: { facing: 'down', enabled: 'true' },
+    nbt: { Items },
+  })
+  await start(
+    fixture({
+      name: 'compost',
+      max: [1, 3, 1],
+      parts: [
+        hopper(2, [{ Slot: 0, id: 'minecraft:pumpkin_pie', count: 1 }]),
+        { kind: 'block', id: 'minecraft:composter', pos: [0, 1, 0], state: { level: '6' } },
+        hopper(0, []),
+      ],
+    }),
+  )
+  await run()
+  await click('波形')
+  await coord.fill('0,1,0')
+  await coord.press('Enter')
+  for (const [action, time, level] of [
+    ['下一个事件', 1, '7'],
+    ['下一个事件', 21, '0'],
+    ['上一个事件', 1, '7'],
+    ['下一个事件', 21, '0'],
+  ]) {
+    await click(action)
+    await tick(time)
+    assert.deepEqual(await read(), [level])
+  }
+  console.log('PASS composter feed, ripening, extraction and rewind')
+  await start(playlistDemo())
+  await run()
+  await click('波形')
+  for (const pos of ['0,1,0', '1,1,0']) {
+    await coord.fill(pos)
+    await coord.press('Enter')
+  }
+  for (const [action, time, signal] of [
+    ['下一个事件', 1, '0'],
+    ['下一个事件', 3, '11'],
+    ['下一个事件', 1442, '11'],
+    ['下一个事件', 1444, '7'],
+    ['上一个事件', 1442, '11'],
+    ['上一个事件', 3, '11'],
+    ['下一个事件', 1442, '11'],
+    ['下一个事件', 1444, '7'],
+  ]) {
+    await click(action)
+    await tick(time)
+    assert.deepEqual(await read(), ['15', signal])
+  }
+  console.log('PASS 26.4 jukebox playlist, comparator and long event rewind')
   const parts = [
     { kind: 'block', id: 'minecraft:stone', pos: [10, 4, 2], state: {} },
     { kind: 'block', id: 'minecraft:stone', pos: [10, 8, 1], state: {} },
@@ -139,7 +305,14 @@ try {
   await click('模拟')
   await p.getByLabel('投掷物规则').selectOption('1.21.1')
   await run()
-  await advance(40, 40)
+  await click('下一个事件')
+  await tick(1) // still -> air
+  await click('下一个事件')
+  await tick(36)
+  await click('下一个事件')
+  await p.locator('.transport [role=status]').waitFor()
+  await tick(36)
+  await advance(4, 40)
   await click('实体')
   await p.locator('article .row').first().click()
   const body = (state) => p.locator('[data-body-state="' + state + '"]').waitFor()

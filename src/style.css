@@ -1173,6 +1173,46 @@ select {
 .chunkPanel button[data-mode]:hover {
   filter: brightness(0.95);
 }
+.seedLab { margin: 14px 0; font-variant-numeric: tabular-nums; }
+.seedLab fieldset { border: 0; margin: 9px 0; padding: 0; min-width: 0; }
+.seedLab .originAxes { grid-template-columns: 1.4fr .85fr 1fr; }
+.seedLab input, .seedLab select { font: inherit; min-width: 0; }
+.seedPoints { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.seedPoints input, .seedLab select {
+  width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: white; color: var(--ink);
+}
+.seedLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 6px 0;
+}
+.seedLine select { width: auto; }
+.seedLab button:not(.primary) { padding: 5px 6px; color: #5041b6; background: white; border: 1px solid var(--line); }
+.seedLab button:not(.primary):hover { background: var(--pale); }
+.seedLab progress { width: 100%; height: 10px; accent-color: #098466; }
+.seedLab .damageMap { margin: 10px 0; padding-block: 6px; border-block: 1px solid var(--line); }
+.damageMap svg { display: block; width: min(100%, 245px); background: white; margin: 8px auto; border-radius: 5px; }
+.damageMap rect { cursor:pointer; }
+.damageMap rect:hover { stroke:#ff9d21; }
+.seedLab .trialRows { max-height: 260px; overflow-y:auto; padding: 0 8px; background: white; border-radius: 7px; }
+.trialRows > div { padding: 5px 0 8px; border-bottom: 1px solid var(--line); }
+.trialRows .miss, .trialRows summary { color: #a84b13; }
+.trialRows .pass { color: #007462; }
+.seedChoice, .seedChoice label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.seedChoice { margin-top: 14px; }
+.seedChoice label, .seedChoice input { flex: 1; min-width: 0; }
+.seedChoice input { width: 100%; font-variant-numeric: tabular-nums; }
+.runSummary .blastReport { display: grid; gap: 5px; justify-items: start; margin-top: 8px; }
 .physicsOption {
   display: flex;
   gap: 6px;
@@ -1180,6 +1220,37 @@ select {
   margin: 12px 0;
   font-size: 13px;
   accent-color: var(--accent);
+}
+.resetSession {
+  color: #aa303d;
+  border: 1px solid #edc8ce;
+}
+.resetDialog {
+  width: min(390px, 92vw);
+  padding: 22px;
+  border: none;
+  border-radius: 14px;
+  color: var(--ink);
+  box-shadow: 0 14px 50px #1e233a33;
+}
+.resetDialog::backdrop {
+  background: #1e233a66;
+}
+.resetDialog h3 {
+  margin: 0;
+}
+.resetDialog > div {
+  display: flex;
+  gap: 16px;
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.resetDialog .erase {
+  background: #b32c40;
+  color: white;
+}
+.resetDialog .erase:hover {
+  background: #921f30;
 }
 .timeRow.updates {
   margin-top: 10px;
@@ -1194,6 +1265,9 @@ select {
   width: 100%;
   min-width: 0;
   padding-inline: 3px;
+}
+.probe [data-pearl] .wide + .wide {
+  margin-top: 6px;
 }
 .probe [data-body-pos],
 .probe [data-body-velocity] {
@@ -1236,6 +1310,12 @@ select {
   cursor: pointer;
   margin-top: 5px;
   font-weight: 600;
+}
+.confidence [data-assessment] {
+  margin-top: 10px;
+}
+.confidence [data-assessment="limit"] strong {
+  color: #a44812;
 }
 .confidence label {
   display: flex;
@@ -1836,6 +1916,17 @@ select {
   padding: 5px;
   border: 1px solid #dfe3f3;
   border-radius: 6px;
+}
+.advance input[type='number'] {
+  flex: 1;
+  max-width: 96px;
+  appearance: textfield;
+}
+.advance input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.advance .previousEvent {
+  margin-left: auto;
 }
 .timeRow.branch span {
   color: #995616;

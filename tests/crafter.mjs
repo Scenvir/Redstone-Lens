@@ -163,7 +163,7 @@ try {
   assert.match(await text('[data-tnt-limit]'), /失败 1 次/)
   assert.equal(await count('[data-simulation-error]'), 1)
   assert.deepEqual(errors, [])
-  console.log('PASS 513 imported entities and 513 TNT')
+  console.log('PASS', stands.length, 'imported entities and', tnt.length, 'TNT')
   await p.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
   const edit = fixture({ name: 'Mask', max: [2, 0, 2], parts: [{ ...input, pos: [1, 0, 1] }] })
   const click = async (name) => p.getByRole('button', { name, exact: true }).first().click()

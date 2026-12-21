@@ -1,3 +1,5 @@
+import { validateThrow } from './player-throw.ts'
+import { validSeed } from './random.ts'
 import manifest from '../package.json' with { type: 'json' }
 import { requireSimulationSize } from './limits.ts'
 import { historyLimit, maxProbes, type ActionAt, type Probe, type Cell } from './circuit.ts'
@@ -18,6 +20,10 @@ export type Recording = {
   physics: boolean
   transport: boolean
   daylight: boolean
+  explosions?: boolean
+  noDrops?: boolean
+  seed?: number
+  waterFlow?: boolean
   refreshOnLoad: boolean
   throwChoice: ThrowChoice
   initialChunks: ChunkPlan
@@ -26,6 +32,13 @@ export type Recording = {
   scopeOpen: boolean
   cursor?: number
   hitOrder?: number
+}
+
+// A sampled timeline may have different events. Never point its cursor or
+// breakpoint at an old event number. Keep later inputs available for replay.
+export function seededRecording(base: Recording, seed: number, tick: number): Recording {
+  const { editing, hitOrder, cursor, ...record } = base
+  return { ...record, seed, tick, end: Math.max(tick, record.end) }
 }
 
 // LENS, format revision and UTF-8 manifest length (big endian), then the
@@ -91,6 +104,10 @@ function validate(r: Recording) {
     'physics',
     'transport',
     'daylight',
+    'explosions',
+    'noDrops',
+    'seed',
+    'waterFlow',
     'refreshOnLoad',
     'throwChoice',
     'initialChunks',
@@ -115,6 +132,13 @@ function validate(r: Recording) {
       (v) => typeof v === 'boolean',
     ),
   )
+  check(
+    r.explosions === undefined ||
+      (typeof r.explosions === 'boolean' && (!r.explosions || r.physics)),
+  )
+  check(r.noDrops === undefined || typeof r.noDrops === 'boolean')
+  check(r.seed === undefined || validSeed(r.seed), '模拟种子无效。')
+  check(r.waterFlow === undefined || typeof r.waterFlow === 'boolean')
   check(['auto', 'modern', '1.21.4', '1.21.1', '1.20.1'].includes(r.throwChoice))
   validatePlan(r.initialChunks)
   check(Array.isArray(r.probes) && r.probes.length <= maxProbes)
@@ -147,6 +171,10 @@ function validate(r: Recording) {
     if (a.type === 'chunks') {
       fields(a, ['type', 'tick', 'chunks'])
       validatePlan(a.chunks)
+    } else if (a.type === 'throwPearl') {
+      fields(a, ['type', 'tick', 'player'])
+      check(r.physics, '投珠需要开启实体运动。')
+      validateThrow(a.player)
     } else if (a.type === 'input') {
       fields(a, ['type', 'tick', 'index', 'control', 'value'])
       check(

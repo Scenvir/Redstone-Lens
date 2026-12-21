@@ -5,6 +5,8 @@ import { boatTexture } from './entity-model.ts'
 import { unzipSync } from 'fflate'
 import { simple, type Part, type Props } from './litematic.ts'
 import { resultOf } from './furnace.ts'
+import { dropRules } from './drop-rules.ts'
+import { gravityBlock, powder } from './gravity.ts'
 import { hasWater } from './water.ts'
 
 export type Files = Record<string, Uint8Array>
@@ -101,10 +103,14 @@ const clean = (t: string) => simple(t).replace(/^block\//, '')
 
 // A furnace can create an item that is absent from the saved inventories.
 // Keep the original icons first when the bitmap cache is close to capacity.
-export function sceneIcons(parts: Part[], simulation: boolean) {
+export function sceneIcons(parts: Part[], simulation: boolean, dropVersion?: number) {
   const ids = new Set<string>()
   const products = new Set<string>()
-  const furnaces = simulation && parts.some((p) => p.id === 'minecraft:furnace')
+  const furnaces =
+    simulation &&
+    parts.some((p) =>
+      ['minecraft:furnace', 'minecraft:blast_furnace', 'minecraft:smoker'].includes(p.id),
+    )
   const add = (item: { id: string }) => {
     ids.add(simple(item.id))
     if (!furnaces) return
@@ -124,6 +130,23 @@ export function sceneIcons(parts: Part[], simulation: boolean) {
     }
   }
   for (const id of products) ids.add(id)
+  // An exploded stone may be the only source of cobblestone in the scene.
+  // Read the projection's loot rules, independent of the selected texture pack.
+  if (simulation && dropVersion !== undefined) {
+    const table = dropRules(dropVersion)
+    const types = new Set<string>()
+    for (const p of parts) if (p.kind === 'block') types.add(simple(p.id))
+    for (const id of types) {
+      const rule = table.get(id)
+      if (rule) {
+        const [item, alternate] = rule.split(':')
+        ids.add(item)
+        if (alternate === 'flint') ids.add('flint')
+      }
+      if (gravityBlock(id) || id.endsWith('shulker_box')) ids.add(id)
+      if (powder(id)) ids.add(id.slice(0, -7))
+    }
+  }
   return ids
 }
 
@@ -363,8 +386,15 @@ export class Pack {
     for (const url of this.icons.values()) URL.revokeObjectURL(url)
     for (const img of this.icons2d.values()) img.close()
   }
-  async prepare(parts: Part[], simulation = false) {
-    const ids = sceneIcons(parts, simulation)
+  async prepare(parts: Part[], simulation = false, dropVersion?: number) {
+    const ids = sceneIcons(parts, simulation, dropVersion)
+    // Retire stale entries from other projections before a large simulation.
+    if (simulation && this.icons2d.size + ids.size > 512)
+      for (const [id, bitmap] of this.icons2d)
+        if (!ids.has(id)) {
+          bitmap.close()
+          this.icons2d.delete(id)
+        }
     for (const id of ids) {
       if (this.icons2d.has(id) || this.icons2d.size >= 512) continue
       if (id.startsWith('@')) continue
@@ -406,7 +436,10 @@ export class Pack {
       const chest = chestModel(p)
       if (chest) paths.add(chest.texture)
       // The client renders fluids separately. Its water model only defines a particle.
-      if (hasWater(simple(p.id), p)) {
+      if (
+        hasWater(simple(p.id), p) ||
+        (simulation && (p.id === 'minecraft:dispenser' || p.state.waterlogged !== undefined))
+      ) {
         paths.add('water_still')
         paths.add('water_flow')
       }
@@ -414,6 +447,7 @@ export class Pack {
       if (simulation) {
         const add = (props: Props) => variants.push({ ...p, state: { ...p.state, ...props } })
         const k = simple(p.id)
+        if (powder(k)) variants.push({ ...p, id: p.id.slice(0, -7), state: {} })
         if (k === 'piston' || k === 'sticky_piston') {
           add({ extended: String(p.state.extended !== 'true') })
           variants.push({
@@ -435,6 +469,11 @@ export class Pack {
         } else if (k.endsWith('copper_bulb')) {
           for (const powered of ['true', 'false'])
             for (const lit of ['true', 'false']) add({ powered, lit })
+        } else if (k === 'scaffolding') {
+          add({ bottom: String(p.state.bottom !== 'true') })
+        } else if (k === 'composter') {
+          add({ level: '1' })
+          add({ level: '8' })
         } else if (k === 'redstone_wire') {
           // Restored connections can introduce line/vertical textures not
           // referenced by the saved all-dot state.

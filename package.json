@@ -1,12 +1,13 @@
 {
   "name": "redstone-lens",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "tsc && tsc --noEmit --strict --target es2022 --module nodenext --allowJs --checkJs --skipLibCheck api/example.mjs && node build.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "data:vanilla": "node scripts/vanilla-data.mjs",
     "test:vanilla": "node tests/vanilla/check.mjs",
     "lens": "node api/lens-cli.mjs",
     "smoke": "node tests/smoke.mjs",

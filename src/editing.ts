@@ -5,6 +5,7 @@ import { requireEditingSize } from './limits.ts'
 import { capacity, known, slotCount } from './inspection.ts'
 import { inventory, simple, type Part, type Scene, type Props, type Vec } from './litematic.ts'
 import { containers } from './models.ts'
+import { mechanics, songOf } from './vanilla.ts'
 import { crafterState } from './crafter.ts'
 
 import { sample, validPosition, type Brush } from './brush.ts'
@@ -72,6 +73,9 @@ export const palette = [
   brush('chest', { ...face, type: 'single', waterlogged: 'false' }),
   brush('trapped_chest', { ...face, type: 'single', waterlogged: 'false' }),
   brush('furnace', { ...face, lit: 'false' }),
+  brush('blast_furnace', { ...face, lit: 'false' }),
+  brush('smoker', { ...face, lit: 'false' }),
+  brush('jukebox', { has_record: 'false' }),
   brush('shulker_box', { facing: 'up' }),
   brush('target', { power: '0' }),
   brush('daylight_detector', { power: '0', inverted: 'false' }),
@@ -128,9 +132,14 @@ export const palette = [
   brush('oak_log', { axis: 'y' }),
   brush('composter', { level: '0' }),
   brush('lava', { level: '0' }),
+  brush('oak_leaves', { distance: '7', persistent: 'true', waterlogged: 'false' }),
+  brush('scaffolding', { distance: '0', bottom: 'false', waterlogged: 'false' }),
+  brush('bell', { attachment: 'floor', facing: 'north', ...off }),
 ]
 const idPattern = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/
 export function editableStock(part: Part) {
+  if (part.id === 'minecraft:jukebox')
+    return known(part) && part.items.length <= 1 && !part.nbt?.LootTable && !part.nbt?.loot_table
   return (
     containers.test(simple(part.id)) &&
     known(part) &&
@@ -148,7 +157,7 @@ export function stackLimit(id: string, part?: Part, slot?: number) {
   const old = part?.items.find((i) => i.slot === slot && i.id === id)
   return capacity(old ?? { id, count: 1, slot: 0, data: {} })
 }
-function setStock(part: Part | undefined, edit: StockEdit): Part {
+function setStock(part: Part | undefined, edit: StockEdit, version = part?.dataVersion): Part {
   if (!part || !editableStock(part) || edit.slot >= slotCount(simple(part.id)))
     throw Error('此容器或槽位无法编辑')
   const { slot, id, count } = edit
@@ -174,6 +183,31 @@ function setStock(part: Part | undefined, edit: StockEdit): Part {
     throw Error('请先启用合成器槽位')
   if (id && count! > stackLimit(id, part, slot)) throw Error('数量超过堆叠上限')
   const old = part.items.find((i) => i.slot === slot)
+  if (part.id === 'minecraft:jukebox') {
+    const nbt = { ...part.nbt }
+    if (id) {
+      const data = old?.id === id ? old.data : { id, count: 1 }
+      const record = { slot: 0, id, count: 1, data }
+      if (count !== 1 || !songOf(record, mechanics(version)))
+        throw Error('请选择此版本支持的一张唱片')
+      nbt.RecordItem = data
+    } else delete nbt.RecordItem
+    for (const key of [
+      'ticks_since_song_started',
+      'playlist_position',
+      'IsPlaying',
+      'TickCount',
+      'RecordStartTick',
+    ])
+      delete nbt[key]
+    return {
+      ...part,
+      dataVersion: version,
+      state: { ...part.state, has_record: String(!!id) },
+      nbt,
+      items: id ? inventory({ Items: [nbt.RecordItem] }) : [],
+    }
+  }
   // Entries without an explicit slot must not slide left when another slot is cleared.
   const list = part.items
     .filter((i) => i.slot !== slot)
@@ -326,7 +360,12 @@ function newBlock(pos: Vec, block: Brush, old?: Part, src?: Part): Part {
     pos,
     region: old?.region ?? '编辑',
     items: [],
-    nbt: containers.test(simple(block.id)) ? { Items: [] } : undefined,
+    nbt:
+      block.id === 'minecraft:jukebox'
+        ? {}
+        : containers.test(simple(block.id))
+          ? { Items: [] }
+          : undefined,
   }
   if (src) {
     next.items = src.items
@@ -337,6 +376,8 @@ function newBlock(pos: Vec, block: Brush, old?: Part, src?: Part): Part {
     next.items = old.items
     next.nbt = old.nbt
   }
+  if (block.id === 'minecraft:jukebox')
+    next.state = { ...next.state, has_record: String(next.items.length !== 0) }
   return next
 }
 function bounds(base: Scene, parts: Part[]) {
@@ -563,7 +604,7 @@ export function edited(base: Scene, edits: Step[]): Scene {
       if (i === -1) throw Error(overlapMessage(key))
       if (stock) {
         if (i === undefined) throw Error('未找到容器')
-        parts.set(i, setStock(parts.get(i), stock))
+        parts.set(i, setStock(parts.get(i), stock, base.version))
         continue
       }
       if (!block) {
@@ -730,7 +771,7 @@ export function applyDraft(current: Scene, previous: Draft, next: Draft): Scene 
     if (index.ambiguous.has(key)) throw Error(overlapMessage(key))
     const before = pending.has(key) ? pending.get(key) : index.cells.get(key)
     const after = e.stock
-      ? setStock(before, e.stock)
+      ? setStock(before, e.stock, current.version)
       : e.block
         ? newBlock(e.pos, e.block, before)
         : undefined

@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util'
 import { writeFile } from 'node:fs/promises'
 import { Lens } from './lens.mjs'
+import { writeDoorReport } from './door-report.mjs'
 
 const help = `Redstone Lens ${Lens.version} · Node.js 24
 node lens-cli.mjs 文件.lens [选项]
@@ -9,6 +10,10 @@ node lens-cli.mjs 文件.litematic --at 1,1,0 --pulse 2 --step 10 --history
 
 --tick N       打开到第 N gt，默认按回放保存刻
 --origin X,Y,Z  设置世界原点
+--seed N        指定模拟种子，0 到 4294967295
+--explosions    开启 TNT 爆炸破坏
+--no-drops      破坏不生成掉落物，含容器库存
+--water-flow    开启动态水流
 --at X,Y,Z      按投影坐标选中元件，移动后仍跟随该元件
 --toggle | --pulse N | --level N | --cycle   在起始刻末操作所选元件
 --step N        操作后再推进 N gt
@@ -21,6 +26,14 @@ node lens-cli.mjs 文件.litematic --at 1,1,0 --pulse 2 --step 10 --history
 --trace N,K     从第 N gt 的第 K 个深度微时序事件追溯
 --pending       查看方块与流体计划刻
 --save 文件.lens    另存回放，已有文件不会被覆盖
+--door X,Y,Z:X,Y,Z  扫描门洞两角，--at 指定输入
+--axis x|y|z    门洞贯穿方向，单层可省略
+--drive lever|pulse|note  两次拨杆、测试脉冲或一次调音，默认按输入推断
+--widths 0,40   扫描脉宽，含两端，音符盒无需设置
+--cycles 10     连续验证轮数（至少 3）
+--limit 120     每轮最多等待的 gt
+--hold 1        至少连续多少 gt 完成目标
+--out 新目录     导出交互报告、JSON、CSV 和代表性 .lens
 --version       显示版本
 
 默认输出 JSON。查询选项一次选一种。负坐标请写成 --at=-1,2,3。`
@@ -60,6 +73,10 @@ async function main() {
       version: flag,
       tick: field,
       origin: field,
+      seed: field,
+      explosions: flag,
+      'no-drops': flag,
+      'water-flow': flag,
       at: field,
       toggle: flag,
       cycle: flag,
@@ -75,6 +92,14 @@ async function main() {
       trace: field,
       pending: flag,
       save: field,
+      door: field,
+      axis: field,
+      drive: field,
+      widths: field,
+      cycles: field,
+      limit: field,
+      hold: field,
+      out: field,
     },
   })
   if (v.help) return console.log(help)
@@ -91,9 +116,36 @@ async function main() {
   const session = await Lens.open(files[0], {
     tick: supplied('tick') ? number(v.tick) : undefined,
     origin: supplied('origin') ? tuple(v.origin) : undefined,
+    seed: supplied('seed') ? number(v.seed) : undefined,
+    explosions: v.explosions,
+    noDrops: v['no-drops'],
+    waterFlow: v['water-flow'],
   })
   const block = supplied('at') ? session.at(...tuple(v.at)) : undefined
   if (supplied('at') && !block) throw Error('指定位置没有方块')
+  if (supplied('door')) {
+    if (!block) throw Error('请用 --at 指定活塞门输入')
+    if (controls.length || queries.length || v.probe || supplied('step') || supplied('save'))
+      throw Error('扫描门洞时不能同时操作、查询或保存主模拟')
+    const corners = v.door.split(':')
+    if (corners.length !== 2) throw Error('门洞格式为 X,Y,Z:X,Y,Z')
+    const report = session.scanDoor({
+      input: block.pos,
+      from: tuple(corners[0]),
+      to: tuple(corners[1]),
+      axis: supplied('axis') ? ['x', 'y', 'z'].indexOf(v.axis) : undefined,
+      drive: v.drive,
+      widths: supplied('widths') ? tuple(v.widths, 2) : undefined,
+      cycles: supplied('cycles') ? number(v.cycles) : undefined,
+      maxPeriod: supplied('limit') ? number(v.limit) : undefined,
+      minHold: supplied('hold') ? number(v.hold) : undefined,
+    })
+    if (supplied('out')) await writeDoorReport(report, v.out)
+    console.log(JSON.stringify(report, null, 2))
+    return
+  }
+  if (['axis', 'drive', 'widths', 'cycles', 'limit', 'hold', 'out'].some(supplied))
+    throw Error('请同时指定 --door')
   if (v.probe) session.probe(block)
   const action = controls[0]
   if (action) block.input(action, v[action] === true ? 0 : number(v[action]))

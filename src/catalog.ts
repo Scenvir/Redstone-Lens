@@ -1,3 +1,4 @@
+import { discItems } from './vanilla.ts'
 import { simple, type Props, type Part } from './litematic.ts'
 import { palette, type Brush } from './editing.ts'
 import type { Pack } from './assets.ts'
@@ -34,6 +35,10 @@ export const propertyNames: Record<string, string> = {
   mode: '模式',
   shape: '形状',
   waterlogged: '含水',
+  distance: '支撑距离',
+  persistent: '持久树叶',
+  attachment: '悬挂方式',
+  bottom: '底板',
   extended: '伸出',
   triggered: '触发',
   enabled: '启用',
@@ -83,6 +88,10 @@ function fallback(id: string, key: string, value: string) {
     return id === 'rail'
       ? [...rails, 'north_east', 'north_west', 'south_east', 'south_west']
       : rails
+  if (key === 'attachment' && id === 'bell')
+    return ['floor', 'ceiling', 'single_wall', 'double_wall']
+  if (key === 'distance' && id === 'scaffolding') return range(8)
+  if (key === 'distance' && id.endsWith('_leaves')) return range(8).slice(1)
   if (key === 'mode' && id !== 'comparator') return []
   if (key === 'half')
     return value === 'upper' || value === 'lower' ? ['lower', 'upper'] : ['bottom', 'top']
@@ -133,7 +142,7 @@ export function choices(b: Brush, pack?: Pack) {
     return { key, v, options: [...new Set([...values, v])] }
   })
 }
-export function catalog(parts: Part[], pack?: Pack) {
+export function catalog(parts: Part[], pack?: Pack, version = 0) {
   const blocks = new Map<string, Brush>(),
     present = new Set<string>(),
     items = new Set<string>()
@@ -217,6 +226,7 @@ export function catalog(parts: Part[], pack?: Pack) {
     'bread',
   ])
     items.add('minecraft:' + k)
+  for (const id of discItems(version)) items.add(id)
   items.delete('minecraft:air')
   return { blocks: [...blocks.values()], items: [...items].sort(), present }
 }

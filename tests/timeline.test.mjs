@@ -21,6 +21,75 @@ const load = (parts, probes = []) => ({
 const toggle = (tick, index) => ({ type: 'input', tick, index, control: 'toggle', value: 0 })
 const step = (count) => ({ type: 'step', count })
 
+test('a scheduled lamp check with restored power is an event even without writes', () => {
+  const core = new DebuggerCore()
+  const cells = [
+    { id: 'lever', pos: [0, 0, 0], state: { powered: 'false' } },
+    { id: 'redstone_lamp', pos: [1, 0, 0], state: { lit: 'false' } },
+  ]
+  core.request({ type: 'load', cells, probes: [] })
+  core.request(toggle(0, 0))
+  core.request(toggle(0, 0))
+  core.request(step(1))
+  core.request(toggle(1, 0))
+  const due = core.request({ type: 'next', actions: [] })
+  assert.equal(due.tick, 4)
+  assert.equal(due.samples.at(-1).total, 0)
+  assert.equal(due.samples.at(-1).previousEvent, 1)
+  assert.equal(core.request(step(1)).samples[0].previousEvent, 4)
+})
+
+test('held ticks wait for the chunk and a cancelled tick leaves no event', () => {
+  const core = new DebuggerCore()
+  const init = {
+    type: 'load',
+    probes: [],
+    cells: [{ id: 'lever', pos: [0, 0, 0], state: { powered: 'false' } }],
+  }
+  const pulse = { ...toggle(0, 0), control: 'pulse', value: 3 }
+  const freeze = { type: 'chunks', tick: 0, chunks: { fixed: {} } }
+  const thaw = { type: 'chunks', tick: 10, chunks: {} }
+  const actions = [pulse, freeze]
+  core.request(init)
+  core.request(pulse)
+  core.request(freeze)
+  const next = { type: 'next', actions: [] }
+  assert.equal(core.request(next).eventSearch, 'preview')
+  const trial = new DebuggerCore().request({
+    ...init,
+    replay: { tick: 0, actions, nextEvent: true },
+  })
+  assert.equal(trial.eventSearch, 'miss')
+  assert.equal(core.request({ type: 'next', actions: [thaw] }).tick, 10)
+  const release = core.request(next)
+  assert.equal(release.tick, 11)
+  assert.equal(release.samples[0].previousEvent, 10)
+  core.request(pulse)
+  core.request(toggle(11, 0))
+  assert.equal(core.request(next).eventSearch, 'idle')
+  assert.equal(core.request(step(1)).tick, 12)
+})
+
+test('event references cross the waveform window and same-tick actions keep the first breakpoint', () => {
+  const init = {
+    type: 'load',
+    probes: [{ index: 0, slot: 0, trigger: 'change' }],
+    cells: [{ id: 'lever', pos: [0, 0, 0], state: { powered: 'false' } }],
+  }
+  const core = new DebuggerCore()
+  const actions = [toggle(5, 0), toggle(2000, 0), toggle(2000, 0)]
+  const jumped = core.request({ ...init, replay: { tick: 500, actions, nextEvent: true } })
+  assert.equal(jumped.tick, 2000)
+  assert.equal(jumped.samples.length, 256)
+  assert.equal(jumped.samples.at(-1).previousEvent, 5)
+  assert.equal(jumped.samples.at(-1).transitions[0], 2)
+  assert.equal(jumped.hit.after, 0)
+  assert.equal(core.request(step(1)).samples[0].previousEvent, 2000)
+  const back = core.request({ ...init, replay: { tick: 5, actions } })
+  assert.equal(back.samples.at(-1).previousEvent, 0)
+  assert.equal(back.hit, undefined)
+})
+
 test('rebuilds the end of tick zero, same-tick edges and delayed updates without stopping on old breakpoints', () => {
   const init = load(timingDemo().parts)
   const lever = init.cells.findIndex((c) => c.id === 'lever')
@@ -64,6 +133,43 @@ test('long seek keeps exactly 256 samples with current probes and retains earlie
   assert.equal(frame.hit, undefined)
   assert.equal(core.request(toggle(600, index)).hit.tick, 600)
 })
+test('discarding a partial replay leaves the paused circuit and shared projection untouched', () => {
+  const f = fixture(routes())
+  const original = structuredClone(load(decode(f.buffer, f.name).parts))
+  const init = structuredClone(original)
+  const live = new DebuggerCore()
+  const control = new DebuggerCore()
+  live.request(init)
+  control.request(structuredClone(original))
+  assert.deepEqual(live.request(step(8)), control.request(step(8)))
+  const request = {
+    ...init,
+    replay: {
+      tick: 64,
+      actions: [
+        { type: 'chunks', tick: 3, chunks: { overrides: { '0,0': 'block' } } },
+        { type: 'launch', tick: 9, index: 0, velocity: [0.1, 0.3, 0] },
+        { type: 'chunks', tick: 13, chunks: {} },
+      ],
+    },
+  }
+  const cancelled = new DebuggerCore().run(request)
+  assert.equal(cancelled.next().done, false)
+  assert.equal(cancelled.next().done, false)
+  cancelled.return()
+  assert.deepEqual(live.request(step(20)), control.request(step(20)))
+  assert.deepEqual(init, original)
+  const trial = new DebuggerCore()
+  const replay = trial.run(request)
+  let result = replay.next()
+  while (!result.done) result = replay.next()
+  assert.deepEqual(
+    result.value,
+    control.request({ ...structuredClone(original), replay: request.replay }),
+  )
+  assert.deepEqual(trial.request(step(10)), control.request(step(10)))
+  assert.deepEqual(init, original)
+})
 test('replaying changed chunk plans, launches and transport matches uninterrupted simulation and continuation', () => {
   const f = fixture(routes())
   const init = load(decode(f.buffer, f.name).parts)
@@ -98,7 +204,8 @@ test('replaying changed chunk plans, launches and transport matches uninterrupte
   assert.deepEqual(frame.pending, last.pending)
   assert.deepEqual(new Map(frame.entities.map((e) => [e.index, e])), entities)
   assert.deepEqual(new Map(frame.inventories.map((s) => [s.index, s])), inventories)
-  for (let i = 0; i < 4; i++) assert.deepEqual(rebuilt.request(step(10)), live.request(step(10)))
+  for (let i = 0; i < 4; i++)
+    assert.deepEqual(rebuilt.request(step(10)), live.request(step(10)))
 })
 test('loading the middle of piston travel restores offsets, pending completion and continued movement', () => {
   const init = {
@@ -187,7 +294,7 @@ test('assessment groups unsupported, invalid and disabled features with original
   const { hasThrows, groups } = assess(parts, true, true)
   const group = (text) => groups.find(([s]) => s.includes(text))?.[1]
   assert.ok(hasThrows)
-  assert.deepEqual(group('水流'), { count: 2, index: 0 })
+  assert.deepEqual(group('水流'), { count: 2, index: 0, kind: 'setting' })
   assert.equal(group('库存未知').index, 3)
   assert.equal(group('静态方块').index, 4)
   assert.equal(group('静态实体').index, 5)
@@ -198,6 +305,57 @@ test('assessment groups unsupported, invalid and disabled features with original
   assert.ok(disabled.some(([s]) => s.includes('物品运输已关闭')))
   assert.ok(disabled.some(([s]) => s.includes('TNT 不会点燃')))
 })
+test('assessment separates mechanism scope and disabled options from unsupported behavior', () => {
+  const parts = [
+    'piston',
+    'tnt',
+    'water',
+    'lava',
+    'sand',
+    'oak_leaves',
+    'scaffolding',
+    'daylight_detector',
+  ].map((id, i) => ({
+    id: 'minecraft:' + id,
+    kind: 'block',
+    pos: [i, 0, 0],
+    state: {},
+    items: [],
+  }))
+  const defaults = assess(parts, true, true, 5136)
+  assert.equal(defaults.limits, 0)
+  assert.equal(defaults.settings, 3)
+  const enabled = assess(parts, true, true, 5136, {
+    explosions: true,
+    waterFlow: true,
+    daylight: true,
+    noDrops: true,
+    playerThrows: true,
+  })
+  assert.equal(enabled.limits, 0)
+  assert.equal(enabled.settings, 0)
+  assert.ok(enabled.hasThrows)
+  assert.match(enabled.notes.join(' '), /回收量.*玩家投珠/)
+  assert.deepEqual(
+    enabled.sections.map((s) => s.kind),
+    ['scope'],
+  )
+  for (const text of ['接触成石', '脚手架', '树叶', '正午遮光', '连锁点燃', '凝固'])
+    assert.ok(
+      enabled.groups.some(([message]) => message.includes(text)),
+      text,
+    )
+  const limited = assess(
+    [
+      ...parts,
+      ...[8, 9].map((x) => ({ ...parts[0], id: 'minecraft:tripwire', pos: [x, 0, 0] })),
+    ],
+    true,
+    true,
+  )
+  assert.equal(limited.limits, 1)
+  assert.deepEqual(limited.sections[0].entries[0][1], { count: 2, index: 8, kind: 'limit' })
+})
 test('version and portal warnings point to the affected blocks and inventories', () => {
   const parts = ['oak_shelf', 'nether_portal', 'jukebox', 'chest', 'chest'].map((name, i) => ({
     kind: 'block',
@@ -207,7 +365,14 @@ test('version and portal warnings point to the affected blocks and inventories',
     items:
       i < 3
         ? []
-        : [{ id: i === 3 ? 'minecraft:egg' : 'minecraft:brown_egg', count: 1, slot: 0, data: {} }],
+        : [
+            {
+              id: i === 3 ? 'minecraft:egg' : 'minecraft:brown_egg',
+              count: 1,
+              slot: 0,
+              data: {},
+            },
+          ],
   }))
   const { groups } = assess(parts, true, true)
   for (const [message, index] of [
@@ -216,5 +381,9 @@ test('version and portal warnings point to the affected blocks and inventories',
     ['唱片机', 2],
     ['筛选样本', 4],
   ])
-    assert.deepEqual(groups.find(([s]) => s.includes(message))?.[1], { index, count: 1 })
+    assert.deepEqual(groups.find(([s]) => s.includes(message))?.[1], {
+      index,
+      count: 1,
+      kind: message === '筛选样本' ? 'version' : 'limit',
+    })
 })

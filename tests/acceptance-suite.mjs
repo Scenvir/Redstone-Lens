@@ -18,5 +18,14 @@ export function acceptanceSuite(jar, trio) {
     ['dispensing'],
     ['placement'],
     ['portal'],
+    ['timeline'],
+    ['distance-demo'],
+    ['distance-browser'],
+    ['sand-cannon'],
+    ['gravity-browser'],
+    ['drop-demo'],
+    ['seed-browser', jar],
+    ['pearl-demo'],
+    ['pearl-browser'],
   ]
 }

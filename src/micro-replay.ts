@@ -41,10 +41,7 @@ export function traceTick(request: MicroQuery) {
     if (t > start) log.begin(t)
     if (t) sim.step()
     while (actions[cursor]?.tick === t) {
-      const a = actions[cursor++]
-      if (a.type === 'input') sim.input(a.index, a.control, a.value)
-      else if (a.type === 'launch') sim.launch(a.index, a.velocity)
-      else sim.setChunks(a.chunks)
+      sim.applyAction(actions[cursor++])
     }
   }
   return log.finish()

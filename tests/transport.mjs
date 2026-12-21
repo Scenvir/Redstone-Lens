@@ -1,3 +1,4 @@
+import { resetSession } from './reset.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -120,7 +121,7 @@ try {
   await click('模拟')
   await summary([2, 1, 1])
   await shot('result')
-  await click('重置')
+  await resetSession(page)
   await clock(0)
   await summary([0, 0, 0])
   await goods(7)
@@ -132,7 +133,7 @@ try {
   await step(4)
   await click('实体')
   assert.equal(await items.count(), 1)
-  await click('重置')
+  await resetSession(page)
   await clock(0)
   assert.equal(await items.count(), 0)
   await click('退出模拟')
