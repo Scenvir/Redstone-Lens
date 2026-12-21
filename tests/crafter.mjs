@@ -70,6 +70,8 @@ try {
   }
   async function load(name, parts, physics = true, refreshOnLoad = false) {
     await p.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
+    await p.locator('#stage canvas').first().waitFor()
+    await p.locator('.overlay').waitFor({ state: 'hidden' })
     const { buffer } = fixture({
       name,
       max: refreshOnLoad ? [48, 2, 48] : parts.length > 4 ? [30, 3, 26] : [3, 3, 3],
@@ -165,6 +167,8 @@ try {
   assert.deepEqual(errors, [])
   console.log('PASS', stands.length, 'imported entities and', tnt.length, 'TNT')
   await p.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
+  await p.locator('#stage canvas').first().waitFor()
+  await p.locator('.overlay').waitFor({ state: 'hidden' })
   const edit = fixture({ name: 'Mask', max: [2, 0, 2], parts: [{ ...input, pos: [1, 0, 1] }] })
   const click = async (name) => p.getByRole('button', { name, exact: true }).first().click()
   await p.locator('input[type=file]').first().setInputFiles(edit)

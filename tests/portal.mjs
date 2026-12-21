@@ -66,6 +66,8 @@ try {
     if (/^https?:/.test(r.url())) errors.push(r.url())
   })
   await p.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
+  await p.locator('#stage canvas').first().waitFor()
+  await p.locator('.overlay').waitFor({ state: 'hidden' })
   await p
     .locator('input[type=file]')
     .first()

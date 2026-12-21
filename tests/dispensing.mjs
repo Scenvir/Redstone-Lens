@@ -59,6 +59,8 @@ try {
   })
   page.setDefaultTimeout(15000)
   await page.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
+  await page.locator('#stage canvas').first().waitFor()
+  await page.locator('.overlay').waitFor({ state: 'hidden' })
   const wait = async (tick) => {
     await page.waitForFunction(
       (t) =>

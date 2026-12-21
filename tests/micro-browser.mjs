@@ -60,6 +60,8 @@ try {
     }
   })
   await p.goto(new URL('../dist/Redstone-Lens.html', import.meta.url).href)
+  await p.locator('#stage canvas').first().waitFor()
+  await p.locator('.overlay').waitFor({ state: 'hidden' })
   await open('MicroTiming')
   await at(5)
   await p.evaluate(() => {

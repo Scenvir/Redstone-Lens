@@ -113,6 +113,8 @@ try {
   await page.getByRole('button', { name: '0 未达到全闭', exact: true }).click()
   assert.match(await page.locator('#title').innerText(), /未达到全闭/)
   await page.goto(pathToFileURL(path).href)
+  await page.locator('#stage canvas').first().waitFor()
+  await page.locator('.overlay').waitFor({ state: 'hidden' })
   await load('fastest.lens', readFileSync(folder + '/' + trial + '/fastest.lens'))
   await page.waitForFunction(() => document.querySelector('[data-clock]')?.textContent === '60 gt')
   await click('退出模拟')
