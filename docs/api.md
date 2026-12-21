@@ -116,7 +116,7 @@ console.log(pearl().pearl.hitBlock) // 129 gt [35, 22, 40]，脚手架
 
 ## 多种子实验
 
-`s.scanSeeds(options)` 从同一初态按完整操作记录重放，不改变会话。必填 `start`、`count`、`tick`。默认分散取样，`stride: 1` 连续取样。间隔支持 32 位正奇数。可省略 `goal` 只统计爆炸，也可以指定 `'clear'` 或 `'restore'`，详见[检查范围](reference.md#多种子实验)。
+`s.scanSeeds(options)` 从同一初态按完整操作记录重放，不改变会话。必填 `start`、`count`、`tick`。默认分散取样，`stride: 1` 连续取样。间隔支持 32 位正奇数。可省略 `goal` 只统计爆炸，也可以指定 `'clear'` 或 `'restore'`。检查范围含两个端点。清空检查把水等流体也算作占用。复位检查比较初态与检查刻末的方块、属性、读数、移动状态和可读库存，不比较实体、冷却、计划刻或中途状态。
 
 ```js
 import { Lens } from './lens.mjs'

@@ -236,9 +236,12 @@ export async function encodeRecording(
 }
 
 // Preserve the feature set of the writer, especially the placement order
-// used by RC5. RC6, RC7 and 1.0.0 share a recording format.
+// used by RC5. List stable writers explicitly so a version bump cannot
+// silently drop the previous release. Only the current RC is implicit.
 function checkCompatibility(version: string, record: Recording | undefined) {
-  const supportsRegions = [lensVersion, '1.0.0', '1.0.0-rc.7', '1.0.0-rc.6'].includes(version)
+  const supportsRegions =
+    ['1.2.0', '1.1.0', '1.0.0', '1.0.0-rc.7', '1.0.0-rc.6'].includes(version) ||
+    (version === lensVersion && version.includes('-rc.'))
   if (!supportsRegions && Array.isArray(record?.edits)) {
     check(
       !record.edits.some(

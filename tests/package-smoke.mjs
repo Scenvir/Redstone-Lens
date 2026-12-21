@@ -13,6 +13,12 @@ const bundle = 'Redstone-Lens-' + lensVersion
 const zip = readFileSync('dist/' + bundle + '.zip')
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const files = unzipSync(zip)
+for (const name of ['README.md', 'api.md']) {
+  const doc = new TextDecoder().decode(files[name])
+  for (const [, target] of doc.matchAll(/\]\(([^)#]+)/g)) {
+    if (!target.startsWith('https://')) assert.ok(files[target], name + ' links to ' + target)
+  }
+}
 const html = files['Redstone-Lens.html']
 assert.deepEqual(
   readFileSync('dist/' + bundle + '.sha256', 'utf8')
